@@ -111,6 +111,36 @@
     }, k * interval + 80);
   }
 
+  /* ---------- stopwatch ---------- */
+  // { firstStart, startedAt, elapsed, running }: counts on the wall clock, so it survives closing the app
+  const W0 = { firstStart: null, startedAt: null, elapsed: 0, running: false };
+  let watch = Object.assign({}, W0, load('sw.watch', {}));
+  function fmtWatch(ms) {
+    const s = Math.floor(Math.max(0, ms) / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+    return `${h}:${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+  }
+  const watchMs = () => watch.elapsed + (watch.running ? Date.now() - watch.startedAt : 0);
+  function renderWatch() {
+    $('watch-time').textContent = fmtWatch(watchMs());
+    $('watch').classList.toggle('running', watch.running);
+    $('watch-go').textContent = watch.running ? 'Stop' : (watch.elapsed ? 'Resume' : 'Start');
+    $('watch-reset').disabled = watch.running || !watch.elapsed;
+    $('watch-since').textContent = watch.firstStart
+      ? `Started ${fmtClock(watch.firstStart)}${new Date(watch.firstStart).toDateString() !== new Date().toDateString() ? ' ' + new Date(watch.firstStart).toLocaleDateString([], { weekday: 'short' }) : ''}${watch.running ? '' : ', paused'}.`
+      : 'Tap Start and it keeps counting, even with the app closed.';
+  }
+  function bindWatch() {
+    $('watch-go').addEventListener('click', () => {
+      const now = Date.now();
+      if (watch.running) { watch.elapsed += now - watch.startedAt; watch.running = false; watch.startedAt = null; }
+      else { watch.startedAt = now; watch.running = true; if (!watch.firstStart) watch.firstStart = now; }
+      save('sw.watch', watch); renderWatch();
+    });
+    $('watch-reset').addEventListener('click', () => { watch = Object.assign({}, W0); save('sw.watch', watch); renderWatch(); });
+    setInterval(() => { if (watch.running && !$('setup').classList.contains('hidden')) renderWatch(); }, 250);
+    renderWatch();
+  }
+
   /* ---------- sheets ---------- */
   function openSheet(id) { $('scrim').classList.remove('hidden'); $(id).classList.remove('hidden'); }
   function closeSheets() {
@@ -257,7 +287,7 @@
     $('screen-row').classList.remove('hidden');
     if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   }
-  bindSetup(); bindHold(); bindMorning();
+  bindSetup(); bindHold(); bindMorning(); bindWatch();
   const s0 = Engine.status();
   const live = s => s && s.state && s.state !== 'idle';
   if (live(s0)) showNight();
@@ -265,6 +295,7 @@
   function refresh() {
     if (pollTimer) { tick(); return; }
     const s = Engine.status();
+    renderWatch();
     if (live(s)) showNight(); else renderMorning();
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });

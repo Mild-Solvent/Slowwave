@@ -84,6 +84,14 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 .chips button { padding: 8px 14px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); font-size: 14px; }
 .chips button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
 
+/* stopwatch */
+.watch-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.watch-time { font-size: 34px; font-weight: 300; font-variant-numeric: tabular-nums; letter-spacing: .02em; line-height: 1.1; margin-right: 12px; }
+.watch.running .watch-time { color: var(--accent); }
+.watch-btns { display: flex; }
+.watch-btns > * + * { margin-left: 8px; }
+.watch-btns .pill { min-width: 72px; padding: 10px 14px; }
+
 /* night / nap */
 .modes { display: grid; grid-template-columns: 1fr 1fr; margin: 0; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; }
 .modes button { margin: 0; padding: 10px 0; border: 0; background: transparent; font-size: 15px; }
