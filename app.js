@@ -113,7 +113,8 @@
 
   /* ---------- stopwatch ---------- */
   // { firstStart, startedAt, elapsed, running }: counts on the wall clock, so it survives closing the app
-  const W0 = { firstStart: null, startedAt: null, elapsed: 0, running: false };
+  // session: started by Start night/nap, so its Stop button is "Wake up"; wokeAt: when Wake up was pressed
+  const W0 = { firstStart: null, startedAt: null, elapsed: 0, running: false, session: false, wokeAt: null };
   let watch = Object.assign({}, W0, load('sw.watch', {}));
   function fmtWatch(ms) {
     const s = Math.floor(Math.max(0, ms) / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
@@ -123,18 +124,39 @@
   function renderWatch() {
     $('watch-time').textContent = fmtWatch(watchMs());
     $('watch').classList.toggle('running', watch.running);
-    $('watch-go').textContent = watch.running ? 'Stop' : (watch.elapsed ? 'Resume' : 'Start');
+    $('watch-go').textContent = watch.running ? (watch.session ? 'Wake up' : 'Stop') : (watch.elapsed ? 'Resume' : 'Start');
+    $('watch-go').classList.toggle('wake', watch.running && watch.session);
     $('watch-reset').disabled = watch.running || !watch.elapsed;
-    $('watch-since').textContent = watch.firstStart
+    const day = t => new Date(t).toDateString() !== new Date().toDateString() ? ' ' + new Date(t).toLocaleDateString([], { weekday: 'short' }) : '';
+    $('watch-since').textContent = watch.wokeAt && !watch.running
+      ? `Started ${fmtClock(watch.firstStart)}${day(watch.firstStart)}, woke up ${fmtClock(watch.wokeAt)}.`
+      : watch.running && watch.session
+      ? `Started with your ${watch.session === 'nap' ? 'nap' : 'night'} at ${fmtClock(watch.firstStart)}${day(watch.firstStart)}. Tap Wake up when you get up.`
+      : watch.firstStart
       ? `Started ${fmtClock(watch.firstStart)}${new Date(watch.firstStart).toDateString() !== new Date().toDateString() ? ' ' + new Date(watch.firstStart).toLocaleDateString([], { weekday: 'short' }) : ''}${watch.running ? '' : ', paused'}.`
       : 'Tap Start and it keeps counting, even with the app closed.';
+  }
+  function stopWatch(at) {
+    if (!watch.running) return;
+    watch.elapsed += Math.max(0, at - watch.startedAt); watch.running = false; watch.startedAt = null;
+    if (watch.session) watch.wokeAt = at;
+    save('sw.watch', watch); renderWatch();
+  }
+  function startWatchForSession(kind) {
+    const now = Date.now();
+    watch = Object.assign({}, W0, { firstStart: now, startedAt: now, running: true, session: kind });
+    save('sw.watch', watch); renderWatch();
+  }
+  // the alarm was stopped from the notification: that counts as waking up
+  function syncWatchWithSession() {
+    const last = Engine.peekLastSession();
+    if (last && last.endedBy === 'woke' && watch.running && watch.session && Math.abs(watch.firstStart - last.start) < 120000) stopWatch(last.end);
   }
   function bindWatch() {
     $('watch-go').addEventListener('click', () => {
       const now = Date.now();
-      if (watch.running) { watch.elapsed += now - watch.startedAt; watch.running = false; watch.startedAt = null; }
-      else { watch.startedAt = now; watch.running = true; if (!watch.firstStart) watch.firstStart = now; }
-      save('sw.watch', watch); renderWatch();
+      if (watch.running) { stopWatch(now); if (watch.session) toast(`Good morning! ${fmtWatch(watch.elapsed)} since you started.`, 4000); }
+      else { watch.startedAt = now; watch.running = true; watch.wokeAt = null; if (!watch.firstStart) watch.firstStart = now; save('sw.watch', watch); renderWatch(); }
     });
     $('watch-reset').addEventListener('click', () => { watch = Object.assign({}, W0); save('sw.watch', watch); renderWatch(); });
     setInterval(() => { if (watch.running && !$('setup').classList.contains('hidden')) renderWatch(); }, 250);
@@ -156,6 +178,7 @@
   function startNight() {
     const r = Engine.start(runCfg());
     if (!r || !r.ok) { toast((r && r.error) || 'Could not start'); return; }
+    startWatchForSession(isNap() ? 'nap' : 'night');
     showNight();
   }
   function showNight() {
@@ -176,7 +199,7 @@
     const alarmTxt = wake ? ` Alarm at ${fmtClock(p.wakeAt)}.` : '';
     const ringing = s.state === 'waking';
     $('night').classList.toggle('waking', ringing);
-    $('hold-label').textContent = ringing ? 'Hold to stop the alarm' : 'Hold to stop';
+    $('hold-label').textContent = ringing ? 'Hold to stop the alarm' : 'Hold to wake up';
     if (ringing) {
       $('n-phase').textContent = 'Wake up';
       $('n-big').textContent = fmtClock(now);
@@ -210,7 +233,11 @@
   function bindHold() {
     const b = $('btn-stop'); let t = null;
     const start = e => { e.preventDefault(); b.classList.add('holding'); $('n-warn').classList.add('hidden');
-      t = setTimeout(() => { b.classList.remove('holding'); const ringing = $('night').classList.contains('waking'); Engine.stop(); showSetup(); toast(ringing ? 'Alarm off. Morning!' : 'Stopped'); }, 1200); };
+      t = setTimeout(() => {
+        b.classList.remove('holding'); const ringing = $('night').classList.contains('waking');
+        Engine.stop(); stopWatch(Date.now()); showSetup();
+        toast(watch.wokeAt ? `${ringing ? 'Alarm off. ' : ''}Good morning! ${fmtWatch(watch.elapsed)} since you started.` : 'Stopped', 4000);
+      }, 1200); };
     const cancel = () => { clearTimeout(t); b.classList.remove('holding'); };
     b.addEventListener('pointerdown', start);
     ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => b.addEventListener(ev, cancel));
@@ -220,6 +247,7 @@
   /* ---------- morning + log ---------- */
   let rating = 0;
   function renderMorning() {
+    syncWatchWithSession();
     const last = Engine.peekLastSession();
     const card = $('morning');
     if (!last) { card.classList.add('hidden'); return; }
