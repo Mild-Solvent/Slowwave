@@ -91,6 +91,7 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 .watch-btns { display: flex; }
 .watch-btns > * + * { margin-left: 8px; }
 .watch-btns .pill { min-width: 72px; padding: 10px 14px; }
+.watch-btns .pill.wake { background: var(--warn); color: var(--accent-ink); }
 
 /* night / nap */
 .modes { display: grid; grid-template-columns: 1fr 1fr; margin: 0; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; }

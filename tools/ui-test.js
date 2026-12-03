@@ -74,6 +74,8 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   check('state waiting during delay', st.state === 'waiting', st.state);
   check('burst window starts 45 min after start', st.plan.burstStart - st.plan.start === 45 * 60000);
   await p.screenshot({ path: out + '/night.png' });
+  check('starting the night starts the stopwatch', await p.evaluate(() => { const w = JSON.parse(localStorage.getItem('sw.watch')); return w.running && w.session === 'night'; }));
+  check('night screen button says Hold to wake up', (await p.textContent('#hold-label')) === 'Hold to wake up');
 
   // hold to stop: a short press must not stop
   const box = await (await p.$('#btn-stop')).boundingBox();
@@ -82,6 +84,8 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   check('short press does not stop', await p.isVisible('#night'));
   await p.mouse.down(); await p.waitForTimeout(1500); await p.mouse.up(); await p.waitForTimeout(300);
   check('hold stops the night', await p.isVisible('#setup'));
+  check('holding wake up stops the stopwatch', await p.evaluate(() => { const w = JSON.parse(localStorage.getItem('sw.watch')); return !w.running && !!w.wokeAt; }));
+  check('stopwatch card says when you woke up', /woke up/.test(await p.textContent('#watch-since')), await p.textContent('#watch-since'));
   check('morning card shows after stop', await p.isVisible('#morning'));
   await p.screenshot({ path: out + '/morning.png', fullPage: true });
   await p.click('#rate button[data-r="4"]'); await p.fill('#morning-note', 'test night'); await p.click('#morning-save');
@@ -90,7 +94,8 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   check('morning card hidden after save', !(await p.isVisible('#morning')));
 
   // a night whose window has passed ends by itself
-  await p.evaluate(() => { Engine.start(Object.assign({}, __sw.cfg, { blind: false })); });
+  if (await p.evaluate(() => __sw.cfg.blind)) await p.click('#sw-blind');
+  await p.click('#btn-start'); await p.waitForTimeout(500);
   await p.evaluate(() => {
     const k = 'sw.webSession', s = JSON.parse(localStorage.getItem(k));
     s.plan.burstStart -= 10 * 3600e3; s.plan.burstEnd = s.plan.end = Date.now() - 1000; localStorage.setItem(k, JSON.stringify(s));
@@ -101,6 +106,11 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   await p.evaluate(() => { const r = document.getElementById('morning'); if (r.classList.contains('hidden')) location.reload(); });
   await p.waitForTimeout(400);
   check('morning card after auto end', await p.isVisible('#morning'));
+  check('after a night ends by itself the stopwatch still runs', await p.evaluate(() => JSON.parse(localStorage.getItem('sw.watch')).running));
+  check('stopwatch button says Wake up', (await p.textContent('#watch-go')) === 'Wake up');
+  await p.screenshot({ path: out + '/wake-button.png', fullPage: true });
+  await p.click('#watch-go');
+  check('Wake up button stops it', await p.evaluate(() => { const w = JSON.parse(localStorage.getItem('sw.watch')); return !w.running && !!w.wokeAt; }) && /Good morning/.test(await p.textContent('#toast')));
   await p.click('#morning-skip');
 
   // blind mode
@@ -172,7 +182,8 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   check('unanswered alarm stops after its time', al && al.endedBy === 'done' && await p.isVisible('#setup'), al && al.endedBy);
   await p.click('#morning-skip');
 
-  // stopwatch
+  // stopwatch (fresh)
+  await p.evaluate(() => localStorage.removeItem('sw.watch')); await p.reload(); await p.waitForTimeout(500);
   check('stopwatch shows 0:00:00', (await p.textContent('#watch-time')) === '0:00:00');
   await p.click('#watch-go'); await p.waitForTimeout(2300);
   check('stopwatch counts up', /^0:00:0[2-3]$/.test(await p.textContent('#watch-time')), await p.textContent('#watch-time'));
