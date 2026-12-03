@@ -172,6 +172,22 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   check('unanswered alarm stops after its time', al && al.endedBy === 'done' && await p.isVisible('#setup'), al && al.endedBy);
   await p.click('#morning-skip');
 
+  // stopwatch
+  check('stopwatch shows 0:00:00', (await p.textContent('#watch-time')) === '0:00:00');
+  await p.click('#watch-go'); await p.waitForTimeout(2300);
+  check('stopwatch counts up', /^0:00:0[2-3]$/.test(await p.textContent('#watch-time')), await p.textContent('#watch-time'));
+  check('stopwatch button says Stop', (await p.textContent('#watch-go')) === 'Stop');
+  await p.evaluate(() => { const w = JSON.parse(localStorage.getItem('sw.watch')); w.startedAt -= 2 * 3600e3 + 5 * 60e3; w.firstStart = w.startedAt; localStorage.setItem('sw.watch', JSON.stringify(w)); });
+  await p.reload(); await p.waitForTimeout(600);
+  check('stopwatch survives reload and counts from the start time', /^2:05:0[2-4]$/.test(await p.textContent('#watch-time')), await p.textContent('#watch-time'));
+  check('stopwatch says when it started', /^Started /.test(await p.textContent('#watch-since')), await p.textContent('#watch-since'));
+  await p.screenshot({ path: out + '/stopwatch.png' });
+  await p.click('#watch-go'); const t1 = await p.textContent('#watch-time'); await p.waitForTimeout(1300);
+  check('stop freezes it', (await p.textContent('#watch-time')) === t1 && (await p.textContent('#watch-go')) === 'Resume');
+  await p.click('#watch-reset');
+  check('reset clears it', (await p.textContent('#watch-time')) === '0:00:00' && (await p.textContent('#watch-go')) === 'Start');
+  check('page width <= 390 with stopwatch', await p.evaluate(() => document.documentElement.scrollWidth <= 390));
+
   check('no JS errors overall', errs.length === 0, errs.join(' | '));
   await b.close(); srv.close();
   console.log(fails ? `${fails} FAILED` : 'ALL PASS');
