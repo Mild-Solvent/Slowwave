@@ -73,6 +73,37 @@ const FAKE = () => {
   check('page width <= 390', await p.evaluate(() => document.documentElement.scrollWidth <= 390));
   await p.screenshot({ path: out + '/2-tonight-lucid.png', fullPage: true });
 
+  // the Lucid tab: its own interface with the whole setup
+  check('lucid switch stays on Tonight', await p.isVisible('#lucid-card #sw-lucid'));
+  check('Tonight lucid row names the break and sign', /Break at .*Old school/.test(await p.textContent('#lucid-hint')), await p.textContent('#lucid-hint'));
+  await tab(p, 'lucid'); await p.waitForTimeout(300);
+  check('Lucid tab shows', await p.isVisible('#tab-lucid') && !(await p.isVisible('#tab-tonight')));
+  check('Lucid tab switch mirrors Tonight', (await p.getAttribute('#sw-lucid-tab', 'aria-checked')) === 'true');
+  check('sleep-cycle picture drawn with the break', await p.evaluate(() => document.querySelectorAll('#hypno .h-rem, #hypno .h-break').length === 2 && /break/.test(document.getElementById('hypno').textContent)));
+  check('lucid timings moved to the Lucid tab', await p.isVisible('#wbtb') && await p.isVisible('#cuevol') && !(await p.$('#tab-settings #wbtb')));
+  check('7 techniques with a rating each', await p.evaluate(() => document.querySelectorAll('#tech-list .tech .tag').length === 7));
+  await p.click('.tech[data-id=mild] .tech-head');
+  check('a technique opens to show how well it works', await p.isVisible('.tech[data-id=mild] .tech-body') && /9\.4% to 17\.4%/.test(await p.textContent('.tech[data-id=mild] .tech-body')));
+  check('all tricks locked on a fresh install', /0 of 8 found/.test(await p.textContent('#cheat-count')) && (await p.$$('.cheat.locked')).length === 8);
+  check('tricks and techniques never give a galantamine dose', !/\d+\s*mg/.test(await p.textContent('#tab-lucid')));
+  check('Lucid tab page width <= 390', await p.evaluate(() => document.documentElement.scrollWidth <= 390));
+  await p.screenshot({ path: out + '/2b-lucid-tab.png', fullPage: true });
+
+  // before-bed reading: MILD with the dream sign
+  await p.click('.read-card[data-read=mild]'); await p.waitForTimeout(300);
+  check('MILD reading opens at step 1 of 5', await p.isVisible('#read') && (await p.textContent('#read-step')) === 'Step 1 of 5');
+  await p.click('#read-next');
+  check('MILD reading uses the dream sign', /Old school/.test(await p.textContent('#read-t')));
+  await p.click('#read-close'); await p.waitForTimeout(200);
+  check('closing the reading returns to the Lucid tab', await p.isVisible('#tab-lucid'));
+  // SSILD: the cycles run on a timer and move on by themselves
+  await p.click('.read-card[data-read=ssild]'); await p.click('#read-next'); await p.waitForTimeout(400);
+  check('SSILD fast cycles start with Sight', await p.isVisible('#read-sense') && (await p.textContent('#sense-word')) === 'Sight' && /Fast cycle 1 of 4/.test(await p.textContent('#sense-cycle')));
+  await p.waitForTimeout(3300);
+  check('after 3 s it moves to Hearing', (await p.textContent('#sense-word')) === 'Hearing');
+  await p.screenshot({ path: out + '/2c-ssild.png' });
+  await p.click('#read-close');
+
   // cue training
   await p.click('#btn-train'); await p.waitForTimeout(2500);
   check('training screen shows', await p.isVisible('#train'));
@@ -137,7 +168,14 @@ const FAKE = () => {
   await tab(p, 'stats'); await p.waitForTimeout(200);
   check('stats: 1 lucid of 1', (await p.textContent('#st-lucid')) === '1' && /of 1 practice night/.test(await p.textContent('#st-lucid-of')));
   check('stats: dream sign bar', /Old school/.test(await p.textContent('#st-signs')));
-  check('stats: galantamine card never gives a dose', !/\d+\s*mg/.test(await p.textContent('#tab-stats')));
+  check('stats: no galantamine dose', !/\d+\s*mg/.test(await p.textContent('#tab-stats')));
+  check('new tricks badge on the Lucid tab', await p.isVisible('#lucid-badge'));
+  await tab(p, 'lucid'); await p.waitForTimeout(300);
+  const opened = await p.evaluate(() => [...document.querySelectorAll('.cheat.open')].map(d => d.dataset.id).sort().join(','));
+  check('first journal entry, practice night and lucid dream unlock 3 tricks', opened === 'fast-sleep,recall,stay', opened);
+  check('unlocked tricks are marked New and name a source', (await p.$$('.cheat.open .new')).length === 3 && (await p.$$('.cheat.open .src')).length === 3);
+  check('badge clears once seen', !(await p.isVisible('#lucid-badge')));
+  await p.screenshot({ path: out + '/10b-tricks.png', fullPage: true });
   await p.screenshot({ path: out + '/10-stats.png', fullPage: true });
   await tab(p, 'journal'); await p.waitForTimeout(200);
   check('journal lists the lucid night with the dream', /lucid/.test(await p.textContent('#log-list')) && /melt/.test(await p.textContent('#log-list')));
@@ -149,6 +187,11 @@ const FAKE = () => {
   await jump(() => { const s = JSON.parse(localStorage.getItem('fake.session')), n = Date.now(); Object.assign(s.plan, { burstStart: n - 4e6, burstEnd: n - 6e5, wakeAt: n - 1000, end: n + 5 * 60000 }); localStorage.setItem('fake.session', JSON.stringify(s)); });
   await p.waitForTimeout(1300); await hold();
   check('second night: break again', await p.isVisible('#break'));
+  await p.click('#btn-break-ssild'); await p.waitForTimeout(300);
+  check('SSILD from the break is red', await p.isVisible('#read') && await p.evaluate(() => document.getElementById('read').classList.contains('red-mode')));
+  await p.screenshot({ path: out + '/12-break-ssild.png' });
+  await p.click('#read-close'); await p.waitForTimeout(300);
+  check('closing it goes back to the break', await p.isVisible('#break'));
   await p.click('#btn-break-up'); await p.waitForTimeout(500);
   check('up for the day: tells Dreamin Time and shows the morning card', (await calls()).some(c => c[0] === 'endLucidBreak') && await p.isVisible('#morning') && await p.isVisible('#setup'));
   check('up for the day stops the stopwatch', await p.evaluate(() => !JSON.parse(localStorage.getItem('sw.watch')).running));

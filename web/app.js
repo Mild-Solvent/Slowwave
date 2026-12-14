@@ -50,13 +50,14 @@
   const lucidThisWeek = () => getLog().filter(n => n.lucidPractice && n.start > Date.now() - 7 * DAY).length;
 
   /* ---------- tabs ---------- */
-  let tab = 'tonight';
+  let tab = 'tonight', freshCheats = [];
   function showTab(name) {
     tab = name;
     document.querySelectorAll('.tab').forEach(s => s.classList.toggle('hidden', s.dataset.tab !== name));
     document.querySelectorAll('#navbar button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
     if (name === 'journal') renderLog();
     if (name === 'stats') renderStats();
+    if (name === 'lucid') { freshCheats = newCheats(); renderLucidTab(); markCheatsSeen(); }
     window.scrollTo(0, 0);
   }
 
@@ -99,17 +100,175 @@
   }
 
   function renderLucidCard() {
-    const card = $('lucid-card');
-    $('sw-lucid').classList.toggle('hidden', !canLucid);
+    const on = lucidOn(), n = lucidThisWeek();
+    ['sw-lucid', 'sw-lucid-tab'].forEach(id => { setSwitch($(id), on); $(id).classList.toggle('hidden', !canLucid); });
     $('lucid-web').classList.toggle('hidden', canLucid);
-    card.classList.toggle('on', lucidOn());
-    setSwitch($('sw-lucid'), lucidOn());
+    $('lucid-card').classList.toggle('on', on);
     setSwitch($('sw-cue'), cfg.cueOn);
     $('btn-train').classList.toggle('hidden', !cfg.cueOn);
+    $('train-sub').textContent = cfg.trainedAt ? `Last trained ${new Date(cfg.trainedAt).toLocaleDateString([], { day: 'numeric', month: 'short' })}. Do it right before sleep.` : '1 minute, right before sleep';
     $('sign-val').textContent = cfg.sign || 'Pick one';
-    const n = lucidThisWeek(), w = $('lucid-week');
+    const w = $('lucid-week');
     w.textContent = `${n} lucid nights in the last 7 days (your limit is ${cfg.lucidPerWeek}). The break costs sleep, so maybe give tonight a rest.`;
-    w.classList.toggle('hidden', !lucidOn() || n < cfg.lucidPerWeek);
+    w.classList.toggle('hidden', !on || n < cfg.lucidPerWeek);
+    const night = lucidPlan();
+    $('lucid-hint').textContent = !canLucid ? 'The night runs in the Android app; readings work here'
+      : on ? `Break at ${fmtClock(night.brk)}${cfg.sign ? ' · sign: ' + cfg.sign : ''}` : 'One short red break, then cues back into a dream';
+    $('lucid-status').textContent = !canLucid ? 'Android app only' : on ? `On · break at ${fmtClock(night.brk)} · ${n} of ${cfg.lucidPerWeek} this week` : `Off · tonight it would break at ${fmtClock(night.brk)}`;
+    const log = getLog(), practice = log.filter(x => x.lucidPractice).length, yes = log.filter(x => x.lucid === 'yes').length;
+    $('lucid-count').textContent = `${yes} lucid · ${practice} ${practice === 1 ? 'night' : 'nights'}`;
+    drawHypno(night);
+    renderCheatBadge();
+  }
+
+  /* ---------- Lucid tab ---------- */
+  // tonight's lucid night as if it started now: sleep onset, break, back asleep, cue window, morning
+  function lucidPlan() {
+    const rc = Object.assign(runCfg(), { session: 'night', lucid: true }), plan = SW.makePlan(rc, Date.now());
+    const onset = plan.start + cfg.delayMin * 60000, brk = plan.wakeAt, brkEnd = brk + cfg.breakMin * 60000;
+    const back = brkEnd + cfg.cueDelayMin * 60000;
+    const morning = cfg.alarmOn ? SW.nextClock(brkEnd + 30 * 60000, cfg.alarmTime) : back + 3 * 3600e3;
+    return { plan, onset, brk, brkEnd, back, cueEnd: Math.min(back + cfg.cueWindowMin * 60000, morning - 10 * 60000), morning };
+  }
+  // A typical night's sleep cycles (about 90 min, deep sleep early, long dreams late), drawn around the plan.
+  // It is an illustration, not a measurement.
+  const LV = { awake: 16, rem: 42, light: 70, deep: 106 };
+  function depthAt(t, n) {
+    if (t < n.onset || (t >= n.brk && t < n.brkEnd) || t >= n.morning) return { y: LV.awake, rem: false };
+    if (t >= n.brkEnd && t < n.back) { const f = (t - n.brkEnd) / Math.max(1, n.back - n.brkEnd); return { y: LV.awake + (LV.light - LV.awake) * f, rem: false }; }
+    const late = t >= n.back, m = (t - (late ? n.back : n.onset)) / 60000 + (late ? 50 : 0);
+    const c = Math.floor(m / 90) + (late ? 4 : 0), f = (m % 90) / 90;
+    const r = Math.min(0.45, 0.1 + c * 0.08), deep = c < 2 ? 1 : c < 3 ? 0.55 : 0.18;
+    if (f >= 1 - r) return { y: LV.rem, rem: true };
+    return { y: LV.light + deep * (LV.deep - LV.light) * Math.pow(Math.sin(Math.PI * f / (1 - r)), 0.8), rem: false };
+  }
+  function drawHypno(n) {
+    const svg = $('hypno'); if (!svg) return;
+    const t0 = n.plan.start, t1 = n.morning + 10 * 60000, X0 = 30, X1 = 354;
+    const x = t => (X0 + (t - t0) / (t1 - t0) * (X1 - X0)).toFixed(1);
+    let line = '', rem = '', prevRem = false;
+    for (let t = t0; t <= t1; t += 2 * 60000) {
+      const d = depthAt(t, n), pt = `${x(t)} ${d.y.toFixed(1)}`;
+      line += (line ? ' L' : 'M') + pt;
+      if (d.rem) rem += (prevRem ? ' L' : ' M') + pt;
+      prevRem = d.rem;
+    }
+    const band = (a, b, cls) => b > a ? `<rect class="${cls}" x="${x(a)}" y="8" width="${Math.max(2, x(b) - x(a))}" height="104" rx="4"/>` : '';
+    const lbl = (t, txt, cls, y) => `<text class="h-mark ${cls || ''}" x="${x(t)}" y="${y || 7}" text-anchor="middle">${txt}</text>`;
+    const cueOn = cfg.cueOn !== false;
+    svg.innerHTML = '<defs><linearGradient id="hgrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ada2ff" stop-opacity=".28"/><stop offset="1" stop-color="#ada2ff" stop-opacity="0"/></linearGradient></defs>'
+      + ['awake', 'rem', 'light', 'deep'].map(k => `<line class="grid" x1="${X0}" x2="${X1}" y1="${LV[k]}" y2="${LV[k]}"/><text class="lvl" x="0" y="${LV[k] + 3}">${k === 'rem' ? 'REM' : k[0].toUpperCase() + k.slice(1)}</text>`).join('')
+      + band(n.plan.burstStart, n.plan.burstEnd, 'h-burst') + (cueOn ? band(n.back, n.cueEnd, 'h-cue') : '')
+      + `<path class="h-area" d="${line} L${x(t1)} 112 L${x(t0)} 112 Z"/><path class="h-line" d="${line}"/><path class="h-rem" d="${rem}"/>`
+      + band(n.brk, n.brkEnd, 'h-break')
+      + lbl((n.plan.burstStart + n.plan.burstEnd) / 2, 'pink noise', '', 124)
+      + lbl(n.brk, 'break ' + fmtClock(n.brk), 'red')
+      + (cueOn && n.cueEnd > n.back ? lbl((n.back + n.cueEnd) / 2, 'cues', '', 124) : '');
+    const ax = $('hypno-axis'); ax.innerHTML = '';
+    [['Lights out', t0], ['Break', n.brk], [cfg.alarmOn ? 'Alarm' : 'Morning', n.morning]].forEach(([k, t]) => {
+      const sp = document.createElement('span'); sp.textContent = `${k} ${fmtClock(t)}`; ax.appendChild(sp);
+    });
+  }
+
+  function renderTechs() {
+    const box = $('tech-list'); if (box.childElementCount) return;
+    const level = { wbtb: 'strong', mild: 'strong', ssild: 'strong', journal: 'strong', cue: 'mid', galantamine: 'mid', rt: 'weak' };
+    LUCID.TECHS.forEach(t => {
+      const d = document.createElement('div'); d.className = 'row tech'; d.dataset.id = t.id;
+      d.innerHTML = '<button class="tech-head"><span class="grow"><span class="row-title"></span></span><span class="tag"></span><span class="chev" aria-hidden="true">›</span></button>'
+        + '<div class="tech-body"><p class="what"></p><p class="ev"><b>How well it works:</b> <span></span></p><span class="src"></span></div>';
+      d.querySelector('.row-title').textContent = t.name;
+      const tag = d.querySelector('.tag'); tag.textContent = t.tag; tag.classList.add(level[t.id] || 'mid');
+      d.querySelector('.what').textContent = t.what;
+      d.querySelector('.ev span').textContent = t.evidence;
+      d.querySelector('.src').textContent = 'Source: ' + t.src;
+      box.appendChild(d);
+    });
+    box.addEventListener('click', e => { const h = e.target.closest('.tech-head'); if (h) h.parentNode.classList.toggle('open'); });
+  }
+
+  /* hidden tricks: unlock from the journal */
+  const openCheats = () => { const st = LUCID.statsFrom(getLog()); return LUCID.CHEATS.filter(c => c.test(st)); };
+  const newCheats = () => { const seen = cfg.cheatsSeen || []; return openCheats().map(c => c.id).filter(id => seen.indexOf(id) < 0); };
+  function markCheatsSeen() { cfg.cheatsSeen = openCheats().map(c => c.id); save('sw.cfg', cfg); renderCheatBadge(); }
+  function renderCheatBadge() { $('lucid-badge').classList.toggle('hidden', tab === 'lucid' || !newCheats().length); }
+  function renderCheats() {
+    const open = openCheats().map(c => c.id), box = $('cheat-list'); box.innerHTML = '';
+    $('cheat-count').textContent = `${open.length} of ${LUCID.CHEATS.length} found`;
+    LUCID.CHEATS.forEach(c => {
+      const d = document.createElement('div'); d.dataset.id = c.id;
+      if (open.indexOf(c.id) >= 0) {
+        d.className = 'cheat open';
+        d.innerHTML = '<h4></h4><p></p><span class="src"></span>';
+        d.querySelector('h4').textContent = c.h; d.querySelector('p').textContent = c.t; d.querySelector('.src').textContent = 'Source: ' + c.src;
+        if (freshCheats.indexOf(c.id) >= 0) { const nw = document.createElement('span'); nw.className = 'new'; nw.textContent = 'New'; d.appendChild(nw); }
+      } else {
+        d.className = 'cheat locked';
+        d.innerHTML = '<div class="lock-row"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span></span></div><div class="ghost"><span style="width:92%"></span><span style="width:64%"></span></div>';
+        d.querySelector('.lock-row span').textContent = 'Unlocks with ' + c.when;
+      }
+      box.appendChild(d);
+    });
+  }
+  function renderLucidTab() { renderLucidCard(); renderTechs(); renderCheats(); }
+
+  /* before-bed readings: one card at a time; SSILD cycles run on a ring timer */
+  let rd = null;
+  function openReading(kind, red) {
+    rd = { kind, i: 0, red: !!red, timers: [] };
+    $('read').classList.toggle('red-mode', rd.red);
+    show('read');
+    if (Engine.keepScreenOn) Engine.keepScreenOn(true);
+    renderReading();
+  }
+  function stopCycles() { if (rd) { rd.timers.forEach(clearTimeout); rd.timers = []; } $('read-sense').classList.add('hidden'); }
+  function renderReading() {
+    stopCycles();
+    const R = LUCID.READINGS[rd.kind], st = R.steps[rd.i], last = rd.i === R.steps.length - 1;
+    $('read-title').textContent = R.title;
+    $('read-dots').innerHTML = R.steps.map((_, k) => `<i class="${k === rd.i ? 'on' : ''}"></i>`).join('');
+    $('read-step').textContent = `Step ${rd.i + 1} of ${R.steps.length}`;
+    $('read-h').textContent = st.h;
+    $('read-t').textContent = st.t + (st.withSign && cfg.sign ? ' ' + st.withSign.replace('{sign}', cfg.sign) : '');
+    $('read-back').disabled = rd.i === 0;
+    $('read-next').textContent = !last ? (st.cycle ? 'Skip' : 'Next') : rd.red ? 'Back to sleep' : (lucidOn() ? 'Start lucid night' : 'Done');
+    if (st.cycle) runCycles(st.cycle);
+  }
+  function runCycles(kind) {
+    const secs = kind === 'fast' ? 3 : 20, total = 4 * LUCID.SENSES.length, ring = $('ring-fg');
+    $('read-sense').classList.remove('hidden');
+    const step = k => {
+      if (k >= total) { nextReading(); return; }
+      const s = LUCID.SENSES[k % LUCID.SENSES.length];
+      $('sense-word').textContent = s.h; $('sense-sub').textContent = s.t;
+      $('sense-cycle').textContent = `${kind === 'fast' ? 'Fast' : 'Slow'} cycle ${Math.floor(k / LUCID.SENSES.length) + 1} of 4`;
+      ring.style.transition = 'none'; ring.style.strokeDashoffset = '339.3'; void ring.getBoundingClientRect();
+      ring.style.transition = `stroke-dashoffset ${secs}s linear`; ring.style.strokeDashoffset = '0';
+      rd.timers.push(setTimeout(() => step(k + 1), secs * 1000));
+    };
+    step(0);
+  }
+  function nextReading() {
+    const R = LUCID.READINGS[rd.kind];
+    if (rd.i < R.steps.length - 1) { rd.i++; renderReading(); return; }
+    const red = rd.red; closeReading();
+    if (red) backToSleep(); else if (lucidOn()) startNight();
+  }
+  function closeReading() {
+    if (!rd) return;
+    stopCycles();
+    const red = rd.red; rd = null;
+    if (red) { showBreak(); return; }
+    if (Engine.keepScreenOn) Engine.keepScreenOn(false);
+    show('setup'); showTab('lucid');
+  }
+  function bindLucid() {
+    document.querySelectorAll('.read-card').forEach(b => b.addEventListener('click', () => openReading(b.dataset.read, false)));
+    $('read-next').addEventListener('click', nextReading);
+    $('read-back').addEventListener('click', () => { if (rd && rd.i > 0) { rd.i--; renderReading(); } });
+    $('read-close').addEventListener('click', closeReading);
+    $('btn-lucid-open').addEventListener('click', () => showTab('lucid'));
+    $('btn-break-ssild').addEventListener('click', () => openReading('ssild', true));
   }
 
   function renderTimeline() {
@@ -129,15 +288,15 @@
     if (lucid) {
       $('hero-label').textContent = 'Lucid break';
       $('hero-time').textContent = fmtClock(plan.wakeAt);
-      $('hero-sub').textContent = `${fmtMin(cfg.wbtbMin)} after you fall asleep · ${cfg.alarmOn ? 'up at ' + fmtClock(SW.nextClock(plan.wakeAt, cfg.alarmTime)) : 'no morning alarm'}`;
+      $('hero-sub').textContent = `You wake once for a lucid try, ${fmtMin(cfg.wbtbMin)} after falling asleep. ${cfg.alarmOn ? 'Up for the day at ' + fmtClock(SW.nextClock(plan.wakeAt, cfg.alarmTime)) + '.' : 'No morning alarm.'}`;
     } else if (plan.wakeAt != null) {
       $('hero-label').textContent = isNap() ? 'Nap alarm' : 'Wake-up';
       $('hero-time').textContent = fmtClock(plan.wakeAt);
-      $('hero-sub').textContent = burst ? `Soft bursts ${fmtClock(plan.burstStart)} to ${fmtClock(plan.burstEnd)}` : 'No bursts, too short';
+      $('hero-sub').textContent = burst ? `Soft bursts from ${fmtClock(plan.burstStart)} to ${fmtClock(plan.burstEnd)}, then quiet until the alarm.` : 'Too short for bursts: just a gentle alarm.';
     } else {
       $('hero-label').textContent = 'Bursts end';
       $('hero-time').textContent = fmtClock(plan.burstEnd);
-      $('hero-sub').textContent = `Start ${fmtClock(plan.burstStart)}, then silent all night`;
+      $('hero-sub').textContent = `Soft bursts start at ${fmtClock(plan.burstStart)}, then silence for the rest of the night.`;
     }
   }
 
@@ -155,7 +314,13 @@
     $('sw-lull').addEventListener('click', () => { cfg.lull = !cfg.lull; persist(); });
     $('sw-blind').addEventListener('click', () => { cfg.blind = !cfg.blind; persist(); });
     $('sw-screen').addEventListener('click', () => { cfg.keepScreen = !cfg.keepScreen; persist(); });
-    $('sw-lucid').addEventListener('click', () => { cfg.lucid = !cfg.lucid; persist(); if (cfg.lucid && !cfg.sign) openSigns(); });
+    const toggleLucid = () => {
+      cfg.lucid = !lucidOn();
+      if (cfg.lucid && isNap()) { cfg.session = 'night'; toast('Switched to a night: lucid needs one.'); }
+      persist(); if (cfg.lucid && !cfg.sign) openSigns();
+    };
+    $('sw-lucid').addEventListener('click', toggleLucid);
+    $('sw-lucid-tab').addEventListener('click', toggleLucid);
     $('sw-cue').addEventListener('click', () => { cfg.cueOn = !cfg.cueOn; persist(); });
     $('btn-test').addEventListener('click', () => {
       const r = Engine.test(cfg);
@@ -269,6 +434,7 @@
   // Android back button: close the top sheet, leave training, or go back to Tonight; true if handled.
   window.onBack = function () {
     if (closeSheets()) return true;
+    if (!$('read').classList.contains('hidden')) { closeReading(); return true; }
     if (!$('train').classList.contains('hidden')) { endTraining(); return true; }
     if (!$('setup').classList.contains('hidden') && tab !== 'tonight') { showTab('tonight'); return true; }
     return false;
@@ -276,9 +442,9 @@
 
   /* ---------- screens ---------- */
   function show(id) {
-    ['setup', 'night', 'break', 'train'].forEach(s => $(s).classList.toggle('hidden', s !== id));
+    ['setup', 'night', 'break', 'train', 'read'].forEach(s => $(s).classList.toggle('hidden', s !== id));
     document.documentElement.style.background = id === 'setup' ? '' : '#000';
-    if (Engine.dim) Engine.dim(id === 'break' || id === 'train');
+    if (Engine.dim) Engine.dim(id === 'break' || id === 'train' || (id === 'read' && !!rd && rd.red));
   }
 
   /* ---------- night ---------- */
@@ -461,7 +627,7 @@
   function endTraining() {
     trainTimers.forEach(clearTimeout); trainTimers = [];
     if (Engine.keepScreenOn) Engine.keepScreenOn(false);
-    show('setup');
+    show('setup'); renderLucidCard();
   }
   function bindTraining() {
     $('btn-train-close').addEventListener('click', endTraining);
@@ -504,7 +670,7 @@
   function renderTags() {
     const box = $('morning-tags'); box.innerHTML = '';
     const all = cfg.signs.slice(0, 12);
-    if (!all.length) { const p = document.createElement('span'); p.className = 'hint'; p.textContent = 'Add dream signs under Lucid dream, then tag them here.'; box.appendChild(p); return; }
+    if (!all.length) { const p = document.createElement('span'); p.className = 'hint'; p.textContent = 'Add dream signs in the Lucid tab, then tag them here.'; box.appendChild(p); return; }
     all.forEach(s => { const b = document.createElement('button'); b.textContent = s; b.dataset.v = s; b.classList.toggle('on', tags.indexOf(s) >= 0); box.appendChild(b); });
   }
   function bindMorning() {
@@ -536,6 +702,7 @@
       save('sw.chain', null);
       $('morning').classList.add('hidden');
       if (!lucid && last.cfg.blind) toast(last.sham ? 'Reveal: last night was the silent (fake) one.' : 'Reveal: last night had real bursts.', 4500);
+      else if (newCheats().length) toast('Saved. You found a hidden trick: see the Lucid tab.', 4000);
       else if (rated && lucidAns === 'yes') toast('Lucid! Saved to your journal.', 3500);
       else if (rated) toast('Saved');
       renderLucidCard();
@@ -552,7 +719,7 @@
     const fake = nights.filter(n => n.rating && n.blind && n.sham).map(n => n.rating);
     return fake.length
       ? `Average sleep rating: real nights ${avg(real)} (${real.length}), silent nights ${avg(fake)} (${fake.length}). Needs many nights before it means anything.`
-      : `Average sleep rating with bursts: ${avg(real)} over ${real.length} night(s).`;
+      : real.length ? `Average sleep rating with bursts: ${avg(real)} over ${real.length} ${real.length === 1 ? 'night' : 'nights'}.` : 'No rated nights with bursts yet.';
   }
   function renderLog() {
     const log = getLog();
@@ -604,19 +771,19 @@
     if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   }
   $('version').textContent = 'Slowwave ' + (Engine.version ? Engine.version() : 'web');
-  bindSetup(); bindSigns(); bindHold(); bindBreak(); bindTraining(); bindMorning(); bindWatch();
+  bindSetup(); bindSigns(); bindHold(); bindBreak(); bindTraining(); bindMorning(); bindWatch(); bindLucid();
   const s0 = Engine.status();
   const live = s => s && s.state && s.state !== 'idle';
   if (live(s0)) showNight();
   else { showSetup(); if (s0 && s0.interrupted) toast('Last night was interrupted (the app was closed).', 4000); }
   function refresh() {
     if (pollTimer) { tick(); return; }
-    if (!$('break').classList.contains('hidden') || !$('train').classList.contains('hidden')) return;
+    if (['break', 'train', 'read'].some(id => !$(id).classList.contains('hidden'))) return;
     const s = Engine.status();
     renderWatch();
     if (live(s)) showNight(); else if (!enterBreakIfDue()) renderMorning();
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
   window.addEventListener('sw-resume', refresh);
-  window.__sw = { cfg, renderSetup, runCfg, showTab }; // for tests
+  window.__sw = { cfg, renderSetup, runCfg, showTab, lucidPlan }; // for tests
 })();
