@@ -29,17 +29,28 @@
   const NIGHT_QUIET_MS = 10 * 60000; // bursts stop at least 10 min before a night alarm
   // Plan of one session. Night: bursts in a window after the fall-asleep delay, optional alarm at a
   // clock time. Nap: bursts during the nap, alarm when the nap length is up.
+  // Mirror of SleepService.prepare. Lucid (night only): the alarm is the wake-back-to-bed break,
+  // wbtbMin after falling asleep (never under 5 h). "cue" is the session after that break.
   function makePlan(cfg, t0) {
-    const nap = cfg.session === 'nap';
-    let burstStart = t0 + (nap ? (cfg.napDelayMin != null ? cfg.napDelayMin : 10) : cfg.delayMin) * 60000;
-    let burstEnd, wakeAt = null;
-    if (nap) {
+    const nap = cfg.session === 'nap', cue = cfg.session === 'cue';
+    let burstStart, burstEnd, wakeAt = null;
+    if (cue) {
+      burstStart = t0 + (cfg.cueDelayMin != null ? cfg.cueDelayMin : 20) * 60000;
+      burstEnd = burstStart + (cfg.cueWindowMin != null ? cfg.cueWindowMin : 120) * 60000;
+      if (cfg.alarmOn) { wakeAt = nextClock(t0, cfg.alarmTime); burstEnd = Math.min(burstEnd, wakeAt - NIGHT_QUIET_MS); }
+      if (cfg.cueOn === false) burstStart = burstEnd = t0;
+    } else if (nap) {
+      burstStart = t0 + (cfg.napDelayMin != null ? cfg.napDelayMin : 10) * 60000;
       const len = (cfg.napMin || 30) * 60000;
       wakeAt = burstStart + len;
       burstEnd = wakeAt - Math.min(5 * 60000, len / 6);
     } else {
+      burstStart = t0 + cfg.delayMin * 60000;
       burstEnd = burstStart + cfg.windowMin * 60000;
-      if (cfg.alarmOn) { wakeAt = nextClock(t0, cfg.alarmTime); burstEnd = Math.min(burstEnd, wakeAt - NIGHT_QUIET_MS); }
+      if (cfg.lucid) {
+        wakeAt = t0 + (cfg.delayMin + Math.max(300, cfg.wbtbMin != null ? cfg.wbtbMin : 345)) * 60000;
+        burstEnd = Math.min(burstEnd, wakeAt - NIGHT_QUIET_MS);
+      } else if (cfg.alarmOn) { wakeAt = nextClock(t0, cfg.alarmTime); burstEnd = Math.min(burstEnd, wakeAt - NIGHT_QUIET_MS); }
     }
     if (wakeAt != null && burstStart > wakeAt) burstStart = wakeAt;
     burstEnd = Math.max(burstStart, burstEnd);
@@ -299,6 +310,9 @@
     peekLastSession() { const s = N.peekLastSession(); return s ? JSON.parse(s) : null; },
     keepScreenOn(on) { N.keepScreenOn(!!on); },
     version() { return N.version(); },
+    lucid: true, // native only: red cue, cue session, movement pauses
+    playCue(vol) { N.playCue(vol | 0); },
+    cueWokeMe() { N.cueWokeMe(); },
   };
 
   window.Engine = NativeEngine || WebEngine;
