@@ -125,7 +125,7 @@
     $('hero').classList.toggle('lucid', lucid);
     const bursts = burst ? `bursts <b>${fmtClock(plan.burstStart)}</b> → <b>${fmtClock(plan.burstEnd)}</b>` : 'no bursts (too short)';
     const tail = plan.wakeAt == null ? 'then silent' : lucid ? `break <b>${fmtClock(plan.wakeAt)}</b>` : `alarm <b>${fmtClock(plan.wakeAt)}</b>`;
-    $('times').innerHTML = `<span>Start now</span><span>${bursts}</span><span>${tail}</span>`;
+    $('times').innerHTML = `<span>Start now</span><span>&nbsp;· ${bursts}</span><span>&nbsp;· ${tail}</span>`;
     if (lucid) {
       $('hero-label').textContent = 'Lucid break';
       $('hero-time').textContent = fmtClock(plan.wakeAt);
@@ -559,7 +559,7 @@
     const list = $('log-list'); list.innerHTML = '';
     if (!log.length) { $('log-summary').textContent = 'Nothing yet. After a night, the morning card on Tonight saves it here.'; return; }
     const lucid = log.filter(n => n.lucid === 'yes').length;
-    $('log-summary').textContent = `${log.length} entries${lucid ? ` · ${lucid} lucid` : ''}. ${sleepSummary(log)}`;
+    $('log-summary').textContent = `${log.length} ${log.length === 1 ? 'entry' : 'entries'}${lucid ? ` · ${lucid} lucid` : ''}. ${sleepSummary(log)}`;
     log.forEach(n => {
       const li = document.createElement('li');
       const d = new Date(n.start).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
