@@ -3,16 +3,21 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const DEFAULTS = { session: 'night', volume: 35, delayMin: 30, windowMin: 180, pattern: 'rhythm', lull: false, lullVol: 30, blind: false, keepScreen: true,
-    alarmOn: false, alarmTime: '09:30', napDelayMin: 10, napMin: 30 };
+    alarmOn: false, alarmTime: '09:30', napDelayMin: 10, napMin: 30,
+    // lucid dream nights (Android only)
+    lucid: false, cueOn: true, cueVol: 40, wbtbMin: 345, breakMin: 15, cueDelayMin: 20, cueWindowMin: 120, lucidPerWeek: 3,
+    sign: '', signs: [], baseline: null };
+  const SIGN_IDEAS = ['Old school', 'Being late', 'Phone won\'t work', 'Flying', 'Teeth falling out', 'Can\'t read the text', 'Water', 'Someone from the past'];
 
   function load(k, d) { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v == null ? d : v; } catch (e) { return d; } }
-  function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  function save(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 
   const cfg = Object.assign({}, DEFAULTS, load('sw.cfg', {}));
   const isWeb = Engine.kind === 'web';
-  let pollTimer = null;
+  const canLucid = !!Engine.lucid;
+  let pollTimer = null, breakTimer = null, trainTimers = [];
 
-  const fmtClock = t => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const fmtClock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   function fmtDur(ms) {
     ms = Math.max(0, ms);
     const m = Math.round(ms / 60000), h = Math.floor(m / 60), mm = m % 60;
@@ -24,47 +29,92 @@
     return h ? (mm ? `${h} h ${mm} min` : `${h} h`) : `${m} min`;
   }
   const isNap = c => (c || cfg).session === 'nap';
+  const lucidOn = () => canLucid && !isNap() && cfg.lucid;
+  const isLucidChain = s => !!s && s.cfg && (s.cfg.session === 'cue' || (s.cfg.session !== 'nap' && s.cfg.lucid && !!(s.plan && s.plan.lucid)));
   // the settings this session really runs with
-  function runCfg() { return Object.assign({}, cfg, isNap() ? { blind: false, alarmOn: false } : {}); }
+  function runCfg() {
+    const c = Object.assign({}, cfg);
+    if (isNap()) Object.assign(c, { blind: false, alarmOn: false, lucid: false });
+    if (!canLucid) c.lucid = false;
+    delete c.signs;
+    return c;
+  }
   function toast(msg, ms) {
     const t = $('toast'); t.textContent = msg; t.classList.remove('hidden');
     clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add('hidden'), ms || 2600);
   }
 
-  /* ---------- setup screen ---------- */
+  /* ---------- the log ---------- */
+  const getLog = () => load('sw.log', []);
+  const DAY = 864e5;
+  const lucidThisWeek = () => getLog().filter(n => n.lucidPractice && n.start > Date.now() - 7 * DAY).length;
+
+  /* ---------- tabs ---------- */
+  let tab = 'tonight';
+  function showTab(name) {
+    tab = name;
+    document.querySelectorAll('.tab').forEach(s => s.classList.toggle('hidden', s.dataset.tab !== name));
+    document.querySelectorAll('#navbar button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
+    if (name === 'journal') renderLog();
+    if (name === 'stats') renderStats();
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------- Tonight + Settings ---------- */
   function setRange(el, v) { el.value = v; el.style.setProperty('--p', ((v - el.min) / (el.max - el.min) * 100) + '%'); }
   function persist() { save('sw.cfg', cfg); renderSetup(); }
+  function setSwitch(el, on) { el.setAttribute('aria-checked', on ? 'true' : 'false'); }
+  const loudness = v => v <= 20 ? `${v} · whisper` : v <= 45 ? `${v} · quiet` : v <= 70 ? `${v} · medium` : `${v} · loud`;
 
   function renderSetup() {
     setRange($('vol'), cfg.volume);
-    $('vol-val').textContent = cfg.volume <= 20 ? `${cfg.volume} · whisper` : cfg.volume <= 45 ? `${cfg.volume} · quiet` : cfg.volume <= 70 ? `${cfg.volume} · medium` : `${cfg.volume} · loud`;
+    $('vol-val').textContent = loudness(cfg.volume);
     setRange($('lullvol'), cfg.lullVol);
     document.querySelectorAll('input.num').forEach(el => setRange(el, cfg[el.dataset.key]));
     document.querySelectorAll('[data-val]').forEach(el => { el.textContent = fmtMin(cfg[el.dataset.val]); });
+    $('cuevol-val').textContent = loudness(cfg.cueVol);
+    $('perweek-val').textContent = String(cfg.lucidPerWeek);
     document.body.classList.toggle('mode-nap', isNap());
+    document.body.classList.toggle('lucid-night', lucidOn());
     $('plan-title').textContent = isNap() ? 'This nap' : 'Tonight';
-    $('btn-start').textContent = isNap() ? 'Start nap' : 'Start night';
+    $('btn-start').textContent = isNap() ? 'Start nap' : lucidOn() ? 'Start lucid night' : 'Start night';
     setSwitch($('sw-alarm'), cfg.alarmOn);
     $('alarm-field').classList.toggle('hidden', !cfg.alarmOn);
     if ($('alarm-time').value !== cfg.alarmTime) $('alarm-time').value = cfg.alarmTime;
     $('lull-val').textContent = String(cfg.lullVol);
-    document.querySelectorAll('.chips').forEach(g => {
+    document.querySelectorAll('.chips[data-key]').forEach(g => {
       const key = g.dataset.key;
       g.querySelectorAll('button').forEach(b => b.classList.toggle('on', String(cfg[key]) === b.dataset.v));
     });
     $('pattern-hint').textContent = cfg.pattern === 'rhythm'
       ? '5 soft bursts at slow-wave pace (0.8 per second), then 10 s of silence.'
       : '2 soft bursts a second apart, then 13 s of silence. Sparser and gentler.';
+    $('pattern-meta').textContent = isNap() ? fmtMin(cfg.napMin) + ' nap' : fmtMin(cfg.windowMin) + ' window';
     setSwitch($('sw-lull'), cfg.lull);
     $('lull-vol-field').classList.toggle('hidden', !cfg.lull);
     setSwitch($('sw-blind'), cfg.blind);
     setSwitch($('sw-screen'), cfg.keepScreen);
+    renderLucidCard();
     renderTimeline();
   }
-  function setSwitch(el, on) { el.setAttribute('aria-checked', on ? 'true' : 'false'); }
+
+  function renderLucidCard() {
+    const card = $('lucid-card');
+    $('sw-lucid').classList.toggle('hidden', !canLucid);
+    $('lucid-web').classList.toggle('hidden', canLucid);
+    card.classList.toggle('on', lucidOn());
+    setSwitch($('sw-lucid'), lucidOn());
+    setSwitch($('sw-cue'), cfg.cueOn);
+    $('btn-train').classList.toggle('hidden', !cfg.cueOn);
+    $('sign-val').textContent = cfg.sign || 'Pick one';
+    const n = lucidThisWeek(), w = $('lucid-week');
+    w.textContent = `${n} lucid nights in the last 7 days (your limit is ${cfg.lucidPerWeek}). The break costs sleep, so maybe give tonight a rest.`;
+    w.classList.toggle('hidden', !lucidOn() || n < cfg.lucidPerWeek);
+  }
 
   function renderTimeline() {
-    const plan = SW.makePlan(runCfg(), Date.now()), min = ms => Math.max(0, ms) / 60000;
+    const rc = runCfg(), plan = SW.makePlan(rc, Date.now()), min = ms => Math.max(0, ms) / 60000;
+    const lucid = !!rc.lucid && !isNap();
     const delay = min(plan.burstStart - plan.start), burst = min(plan.burstEnd - plan.burstStart);
     const quiet = plan.wakeAt != null ? min(plan.wakeAt - plan.burstEnd) : 120; // no alarm: 2 h of "quiet", just for scale
     const total = Math.max(1, delay + burst + quiet);
@@ -72,9 +122,23 @@
     $('seg-burst').style.flex = burst / total; $('seg-burst').classList.toggle('hidden', burst === 0);
     $('seg-quiet').style.flex = quiet / total; $('seg-quiet').classList.toggle('hidden', quiet === 0);
     $('seg-wake').classList.toggle('hidden', plan.wakeAt == null);
+    $('hero').classList.toggle('lucid', lucid);
     const bursts = burst ? `bursts <b>${fmtClock(plan.burstStart)}</b> → <b>${fmtClock(plan.burstEnd)}</b>` : 'no bursts (too short)';
-    const tail = plan.wakeAt != null ? `alarm <b>${fmtClock(plan.wakeAt)}</b>` : 'then silent';
+    const tail = plan.wakeAt == null ? 'then silent' : lucid ? `break <b>${fmtClock(plan.wakeAt)}</b>` : `alarm <b>${fmtClock(plan.wakeAt)}</b>`;
     $('times').innerHTML = `<span>Start now</span><span>${bursts}</span><span>${tail}</span>`;
+    if (lucid) {
+      $('hero-label').textContent = 'Lucid break';
+      $('hero-time').textContent = fmtClock(plan.wakeAt);
+      $('hero-sub').textContent = `${fmtMin(cfg.wbtbMin)} after you fall asleep · ${cfg.alarmOn ? 'up at ' + fmtClock(SW.nextClock(plan.wakeAt, cfg.alarmTime)) : 'no morning alarm'}`;
+    } else if (plan.wakeAt != null) {
+      $('hero-label').textContent = isNap() ? 'Nap alarm' : 'Wake-up';
+      $('hero-time').textContent = fmtClock(plan.wakeAt);
+      $('hero-sub').textContent = burst ? `Soft bursts ${fmtClock(plan.burstStart)} to ${fmtClock(plan.burstEnd)}` : 'No bursts, too short';
+    } else {
+      $('hero-label').textContent = 'Bursts end';
+      $('hero-time').textContent = fmtClock(plan.burstEnd);
+      $('hero-sub').textContent = `Start ${fmtClock(plan.burstStart)}, then silent all night`;
+    }
   }
 
   function bindSetup() {
@@ -83,20 +147,26 @@
     document.querySelectorAll('input.num').forEach(el => el.addEventListener('input', () => { cfg[el.dataset.key] = +el.value; persist(); }));
     $('sw-alarm').addEventListener('click', () => { cfg.alarmOn = !cfg.alarmOn; persist(); });
     $('alarm-time').addEventListener('change', e => { if (/^\d{1,2}:\d{2}$/.test(e.target.value)) { cfg.alarmTime = e.target.value; persist(); } });
-    document.querySelectorAll('.chips').forEach(g => g.addEventListener('click', e => {
+    document.querySelectorAll('.chips[data-key]').forEach(g => g.addEventListener('click', e => {
       const b = e.target.closest('button'); if (!b) return;
       const v = b.dataset.v; cfg[g.dataset.key] = isNaN(+v) ? v : +v; persist();
+      if (g.dataset.key === 'baseline') renderStats();
     }));
     $('sw-lull').addEventListener('click', () => { cfg.lull = !cfg.lull; persist(); });
     $('sw-blind').addEventListener('click', () => { cfg.blind = !cfg.blind; persist(); });
     $('sw-screen').addEventListener('click', () => { cfg.keepScreen = !cfg.keepScreen; persist(); });
+    $('sw-lucid').addEventListener('click', () => { cfg.lucid = !cfg.lucid; persist(); if (cfg.lucid && !cfg.sign) openSigns(); });
+    $('sw-cue').addEventListener('click', () => { cfg.cueOn = !cfg.cueOn; persist(); });
     $('btn-test').addEventListener('click', () => {
       const r = Engine.test(cfg);
       if (r && r.ok) animatePips(r.bursts, r.intervalMs);
     });
+    $('btn-cue-test').addEventListener('click', () => { if (canLucid) Engine.playCue(cfg.cueVol); else toast('The cue plays in the Android app.'); });
     $('btn-start').addEventListener('click', startNight);
+    $('btn-train').addEventListener('click', startTraining);
+    $('btn-sign').addEventListener('click', openSigns);
     $('btn-about').addEventListener('click', () => openSheet('sheet-about'));
-    $('btn-log').addEventListener('click', () => { renderLog(); openSheet('sheet-log'); });
+    $('navbar').addEventListener('click', e => { const b = e.target.closest('button'); if (b) showTab(b.dataset.tab); });
     $('scrim').addEventListener('click', closeSheets);
     document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', closeSheets));
     setInterval(() => { if (!$('setup').classList.contains('hidden')) renderTimeline(); }, 30000);
@@ -109,6 +179,30 @@
       d.style.left = (20 + k * (60 / Math.max(1, n - 1))) + '%';
       box.appendChild(d); setTimeout(() => d.remove(), 1300);
     }, k * interval + 80);
+  }
+
+  /* ---------- dream signs ---------- */
+  function renderSigns() {
+    const list = $('sign-list'); list.innerHTML = '';
+    const all = cfg.signs.concat(SIGN_IDEAS.filter(s => cfg.signs.indexOf(s) < 0));
+    all.forEach(s => {
+      const b = document.createElement('button'); b.textContent = s; b.dataset.v = s;
+      b.classList.toggle('on', s === cfg.sign); list.appendChild(b);
+    });
+  }
+  function openSigns() { renderSigns(); openSheet('sheet-sign'); }
+  function addSign(s) {
+    s = String(s || '').trim().slice(0, 40); if (!s) return;
+    if (cfg.signs.indexOf(s) < 0) cfg.signs.unshift(s);
+    cfg.signs = cfg.signs.slice(0, 30);
+  }
+  function bindSigns() {
+    $('sign-list').addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      cfg.sign = cfg.sign === b.dataset.v ? '' : b.dataset.v; if (cfg.sign) addSign(cfg.sign);
+      persist(); renderSigns();
+    });
+    $('sign-add').addEventListener('click', () => { const v = $('sign-input').value; if (!v.trim()) return; addSign(v); cfg.sign = v.trim().slice(0, 40); $('sign-input').value = ''; persist(); renderSigns(); });
   }
 
   /* ---------- stopwatch ---------- */
@@ -133,7 +227,7 @@
       : watch.running && watch.session
       ? `Started with your ${watch.session === 'nap' ? 'nap' : 'night'} at ${fmtClock(watch.firstStart)}${day(watch.firstStart)}. Tap Wake up when you get up.`
       : watch.firstStart
-      ? `Started ${fmtClock(watch.firstStart)}${new Date(watch.firstStart).toDateString() !== new Date().toDateString() ? ' ' + new Date(watch.firstStart).toLocaleDateString([], { weekday: 'short' }) : ''}${watch.running ? '' : ', paused'}.`
+      ? `Started ${fmtClock(watch.firstStart)}${day(watch.firstStart)}${watch.running ? '' : ', paused'}.`
       : 'Tap Start and it keeps counting, even with the app closed.';
   }
   function stopWatch(at) {
@@ -147,10 +241,11 @@
     watch = Object.assign({}, W0, { firstStart: now, startedAt: now, running: true, session: kind });
     save('sw.watch', watch); renderWatch();
   }
-  // the alarm was stopped from the notification: that counts as waking up
+  // the morning alarm was stopped from the notification: that counts as waking up (the lucid break doesn't)
   function syncWatchWithSession() {
     const last = Engine.peekLastSession();
-    if (last && last.endedBy === 'woke' && watch.running && watch.session && Math.abs(watch.firstStart - last.start) < 120000) stopWatch(last.end);
+    if (!last || last.endedBy !== 'woke' || !watch.running || !watch.session) return;
+    if (last.cfg.session === 'cue' || (!last.plan.lucid && Math.abs(watch.firstStart - last.start) < 120000)) stopWatch(last.end);
   }
   function bindWatch() {
     $('watch-go').addEventListener('click', () => {
@@ -171,47 +266,83 @@
     $('scrim').classList.add('hidden');
     return closed;
   }
-  // Android back button: close the top sheet; return true if handled.
-  window.onBack = function () { return closeSheets(); };
+  // Android back button: close the top sheet, leave training, or go back to Tonight; true if handled.
+  window.onBack = function () {
+    if (closeSheets()) return true;
+    if (!$('train').classList.contains('hidden')) { endTraining(); return true; }
+    if (!$('setup').classList.contains('hidden') && tab !== 'tonight') { showTab('tonight'); return true; }
+    return false;
+  };
+
+  /* ---------- screens ---------- */
+  function show(id) {
+    ['setup', 'night', 'break', 'train'].forEach(s => $(s).classList.toggle('hidden', s !== id));
+    document.documentElement.style.background = id === 'setup' ? '' : '#000';
+    if (Engine.dim) Engine.dim(id === 'break' || id === 'train');
+  }
 
   /* ---------- night ---------- */
   function startNight() {
-    const r = Engine.start(runCfg());
+    const rc = runCfg();
+    const r = Engine.start(rc);
     if (!r || !r.ok) { toast((r && r.error) || 'Could not start'); return; }
+    save('sw.chain', null);
     startWatchForSession(isNap() ? 'nap' : 'night');
     showNight();
   }
   function showNight() {
-    $('setup').classList.add('hidden'); $('night').classList.remove('hidden');
-    document.documentElement.style.background = '#000';
+    clearInterval(breakTimer); breakTimer = null;
+    show('night');
     tick(); clearInterval(pollTimer); pollTimer = setInterval(tick, 1000);
   }
   function showSetup() {
     clearInterval(pollTimer); pollTimer = null;
-    $('night').classList.add('hidden'); $('setup').classList.remove('hidden');
-    document.documentElement.style.background = '';
+    clearInterval(breakTimer); breakTimer = null;
+    show('setup');
+    if (enterBreakIfDue()) return;
     renderMorning(); renderSetup();
   }
   function tick() {
     const s = Engine.status();
     if (!s || s.state === 'idle') { showSetup(); if (s && s.interrupted) toast('It was interrupted (the app was closed).', 4000); return; }
     const now = Date.now(), p = s.plan, wake = p.wakeAt != null, pct = (a, b) => Math.min(100, Math.max(0, (now - a) / Math.max(1, b - a) * 100)) + '%';
-    const alarmTxt = wake ? ` Alarm at ${fmtClock(p.wakeAt)}.` : '';
+    const cueS = s.cfg.session === 'cue', lucidN = !cueS && !!p.lucid;
+    const alarmTxt = wake ? (lucidN ? ` Lucid break at ${fmtClock(p.wakeAt)}.` : ` Alarm at ${fmtClock(p.wakeAt)}.`) : '';
     const ringing = s.state === 'waking';
     $('night').classList.toggle('waking', ringing);
-    $('hold-label').textContent = ringing ? 'Hold to stop the alarm' : 'Hold to wake up';
+    $('night').classList.toggle('cue', cueS);
+    $('btn-cue-woke').classList.toggle('hidden', !cueS || ringing);
+    $('hold-label').textContent = ringing ? (lucidN ? 'Hold to stop and start the break' : 'Hold to stop the alarm') : 'Hold to wake up';
     if (ringing) {
-      $('n-phase').textContent = 'Wake up';
+      $('n-phase').textContent = lucidN ? 'Lucid break' : 'Wake up';
       $('n-big').textContent = fmtClock(now);
-      $('n-sub').textContent = isNap(s.cfg) ? 'Nap done. Hold the button to stop the alarm.' : 'Good morning. Hold the button to stop the alarm.';
+      $('n-sub').textContent = lucidN ? 'Time for the red break. Try to remember the dream you were just in.'
+        : isNap(s.cfg) ? 'Nap done. Hold the button to stop the alarm.' : 'Good morning. Hold the button to stop the alarm.';
       $('n-bar').style.width = '100%';
       $('n-stats').textContent = '';
+    } else if (cueS) {
+      const paused = s.pausedUntil && s.pausedUntil > now;
+      if (s.state === 'waiting') {
+        $('n-phase').textContent = 'Back to sleep';
+        $('n-big').textContent = fmtDur(p.burstStart - now);
+        $('n-sub').textContent = (p.burstEnd > p.burstStart ? `Faint cues start at ${fmtClock(p.burstStart)}.` : 'No cues tonight.') + (wake ? ` Alarm at ${fmtClock(p.wakeAt)}.` : '');
+      } else if (s.state === 'bursting') {
+        $('n-phase').textContent = paused ? 'Cues paused' : 'Lucid cues';
+        $('n-big').textContent = fmtClock(wake ? p.wakeAt : p.burstEnd);
+        $('n-sub').textContent = paused ? `Quiet until ${fmtClock(s.pausedUntil)}, then they creep back in.` : `A faint cue every 20 to 40 s until ${fmtClock(p.burstEnd)}.${wake ? ` Alarm at ${fmtClock(p.wakeAt)}.` : ''}`;
+      } else {
+        $('n-phase').textContent = 'Quiet';
+        $('n-big').textContent = fmtClock(p.wakeAt);
+        $('n-sub').textContent = `No more cues. Alarm at ${fmtClock(p.wakeAt)}.`;
+      }
+      $('n-bar').style.width = pct(p.start, wake ? p.wakeAt : p.burstEnd);
+      $('n-stats').textContent = `${s.cues || 0} cues · ${s.moves || 0} moves`;
     } else if (s.state === 'waiting') {
       $('n-phase').textContent = isNap(s.cfg) ? 'Nap · falling asleep' : 'Falling asleep';
       $('n-big').textContent = fmtDur(p.burstStart - now);
       $('n-sub').textContent = (p.burstEnd > p.burstStart ? `Soft bursts start at ${fmtClock(p.burstStart)}.` : 'No bursts this time.') + (wake ? alarmTxt : ' Nothing to do, just sleep.');
       $('n-bar').style.width = pct(p.start, wake ? p.wakeAt : p.burstStart);
-      $('n-stats').textContent = s.cfg.lull ? 'pink noise on, fades out before the bursts' : '';
+      $('n-stats').textContent = lucidN && s.cfg.cueOn ? `red cue: ${s.trainCues || 0} of 12, think "I'm dreaming"` : s.cfg.lull ? 'pink noise on, fades out before the bursts' : '';
     } else if (s.state === 'bursting') {
       $('n-phase').textContent = isNap(s.cfg) ? 'Nap · bursting' : 'Bursting';
       $('n-big').textContent = fmtClock(wake ? p.wakeAt : p.burstEnd);
@@ -234,80 +365,237 @@
     const b = $('btn-stop'); let t = null;
     const start = e => { e.preventDefault(); b.classList.add('holding'); $('n-warn').classList.add('hidden');
       t = setTimeout(() => {
-        b.classList.remove('holding'); const ringing = $('night').classList.contains('waking');
-        Engine.stop(); stopWatch(Date.now()); showSetup();
+        b.classList.remove('holding');
+        const ringing = $('night').classList.contains('waking');
+        const s = Engine.status(), lucidBreak = ringing && s && s.plan && s.plan.lucid && s.cfg.session !== 'cue';
+        Engine.stop();
+        if (lucidBreak) { showSetup(); return; } // the break screen takes over
+        stopWatch(Date.now()); showSetup();
         toast(watch.wokeAt ? `${ringing ? 'Alarm off. ' : ''}Good morning! ${fmtWatch(watch.elapsed)} since you started.` : 'Stopped', 4000);
       }, 1200); };
     const cancel = () => { clearTimeout(t); b.classList.remove('holding'); };
     b.addEventListener('pointerdown', start);
     ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => b.addEventListener(ev, cancel));
     b.addEventListener('contextmenu', e => e.preventDefault());
+    $('btn-cue-woke').addEventListener('click', () => { if (Engine.cueWokeMe) Engine.cueWokeMe(); toast('Okay. No cues for 45 min.', 3500); tick(); });
   }
 
-  /* ---------- morning + log ---------- */
-  let rating = 0;
+  /* ---------- lucid break (wake back to bed) ---------- */
+  // sw.chain: the first half of a lucid night, kept for the morning: { last, breakAt, breakMin }
+  const BREAK_GRACE = 60 * 60000; // after this the break is stale: show the morning card instead
+  function enterBreakIfDue() {
+    const chain = load('sw.chain', null);
+    if (chain && chain.breakAt && !chain.done && Date.now() - chain.breakAt < BREAK_GRACE) { showBreak(); return true; }
+    const last = Engine.peekLastSession();
+    if (last && last.plan && last.plan.lucid && last.cfg.session !== 'cue' && last.endedBy === 'woke' && Date.now() - last.end < BREAK_GRACE) {
+      Engine.takeLastSession();
+      save('sw.chain', { last, breakAt: last.end, breakMin: cfg.breakMin });
+      showBreak(); return true;
+    }
+    return false;
+  }
+  function showBreak() {
+    const chain = load('sw.chain', {});
+    show('break');
+    const sign = chain.last && chain.last.cfg && chain.last.cfg.sign;
+    $('b-intent').textContent = sign ? `"Next time I see ${sign}, I'll know I'm dreaming."` : '"Next time I\'m dreaming, I\'ll notice I\'m dreaming."';
+    $('b-sign').textContent = sign || 'something odd';
+    const end = chain.breakAt + (chain.breakMin || 15) * 60000;
+    const draw = () => {
+      const left = end - Date.now();
+      if (left > 0) {
+        const s = Math.ceil(left / 1000);
+        $('b-time').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+        $('b-sub').textContent = 'Stay up until the timer ends, then back to sleep.';
+      } else {
+        $('b-time').textContent = '0:00';
+        $('b-sub').textContent = 'Time. Go back to sleep now, holding the picture.';
+      }
+    };
+    draw(); clearInterval(breakTimer); breakTimer = setInterval(draw, 500);
+    if (Engine.keepScreenOn) Engine.keepScreenOn(true);
+  }
+  function backToSleep() {
+    const chain = load('sw.chain', {});
+    const c = Object.assign(runCfg(), { session: 'cue', lucid: false, blind: false });
+    const r = Engine.start(c);
+    if (!r || !r.ok) { toast((r && r.error) || 'Could not start'); return; }
+    chain.done = true; chain.backAt = Date.now(); save('sw.chain', chain);
+    if (Engine.keepScreenOn) Engine.keepScreenOn(false);
+    showNight();
+  }
+  function upForTheDay() {
+    const chain = load('sw.chain', {});
+    if (Engine.endLucidBreak) Engine.endLucidBreak();
+    if (chain.last) save('sw.pending', Object.assign({}, chain.last, { end: Date.now(), endedBy: 'woke' }));
+    save('sw.chain', null);
+    if (Engine.keepScreenOn) Engine.keepScreenOn(false);
+    stopWatch(Date.now());
+    showSetup();
+  }
+  function bindBreak() {
+    $('btn-back-to-sleep').addEventListener('click', backToSleep);
+    $('btn-break-up').addEventListener('click', upForTheDay);
+  }
+
+  /* ---------- cue training ---------- */
+  function startTraining() {
+    if (!canLucid) { toast('The red cue runs in the Android app.'); return; }
+    show('train');
+    if (Engine.keepScreenOn) Engine.keepScreenOn(true);
+    $('btn-train-start').classList.add('hidden');
+    $('t-text').textContent = 'Close your eyes. Each time you hear the tone and see red, think: "I\'m dreaming."';
+    $('t-count').textContent = '0 / 4';
+    trainTimers.forEach(clearTimeout); trainTimers = [];
+    for (let k = 0; k < 4; k++) trainTimers.push(setTimeout(() => {
+      Engine.playCue(cfg.cueVol);
+      const f = $('t-flash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
+      $('t-count').textContent = `${k + 1} / 4`;
+    }, 1500 + k * 8000));
+    trainTimers.push(setTimeout(() => {
+      $('t-text').textContent = 'Done. While you fall asleep Slowwave plays it 12 more times. Each time, think "I\'m dreaming".';
+      $('btn-train-start').classList.remove('hidden');
+      cfg.trainedAt = Date.now(); save('sw.cfg', cfg);
+    }, 1500 + 3 * 8000 + 4000));
+  }
+  function endTraining() {
+    trainTimers.forEach(clearTimeout); trainTimers = [];
+    if (Engine.keepScreenOn) Engine.keepScreenOn(false);
+    show('setup');
+  }
+  function bindTraining() {
+    $('btn-train-close').addEventListener('click', endTraining);
+    $('btn-train-start').addEventListener('click', () => { endTraining(); startNight(); });
+  }
+
+  /* ---------- morning journal ---------- */
+  let rating = 0, lucidAns = null, dreams = null, tags = [];
+  const peekLast = () => Engine.peekLastSession() || load('sw.pending', null);
+  function takeLast() { const s = Engine.takeLastSession(); if (s) return s; const p = load('sw.pending', null); save('sw.pending', null); return p; }
+
   function renderMorning() {
     syncWatchWithSession();
-    const last = Engine.peekLastSession();
+    const last = peekLast();
     const card = $('morning');
     if (!last) { card.classList.add('hidden'); return; }
+    const chain = load('sw.chain', null);
+    const lucid = isLucidChain(last);
+    const first = last.cfg.session === 'cue' && chain && chain.last ? chain.last : null;
     const mins = Math.round((last.end - last.start) / 60000);
     $('morning-title').textContent = isNap(last.cfg) ? 'Last nap' : 'Last night';
-    let txt = `${fmtClock(last.start)} → ${fmtClock(last.end)} (${fmtDur(last.end - last.start)})`;
+    let txt = `${fmtClock(first ? first.start : last.start)} → ${fmtClock(last.end)} (${fmtDur(last.end - (first ? first.start : last.start))})`;
+    if (first) txt += `, lucid break at ${fmtClock(chain.breakAt)}, ${last.cues || 0} cues`;
     if (last.endedBy === 'stopped') txt += ', stopped by you';
     if (last.endedBy === 'woke') txt += ', woke up with the alarm';
     if (last.endedBy === 'interrupted') txt += ', interrupted';
-    if (!last.cfg.blind) txt += last.blocks ? `, ${last.blocks} groups of bursts.` : ', ended before the bursts started.';
+    if (last.cfg.session === 'cue') txt += '.';
+    else if (!last.cfg.blind) txt += last.blocks ? `, ${last.blocks} groups of bursts.` : ', ended before the bursts started.';
     else txt += '. Blind test: rate first, then you see if it was real.';
     if (last.audioPaused) txt += ` Sound was paused by the device at ${fmtClock(last.audioPaused)}.`;
-    if (mins < 1) txt = 'Very short session.';
+    if (mins < 1 && !first) txt = 'Very short session.';
     $('morning-summary').textContent = txt;
-    rating = 0; $('morning-save').disabled = true; $('morning-note').value = '';
-    $('rate').querySelectorAll('button').forEach(b => b.classList.remove('on'));
+    $('lucid-q-field').classList.toggle('hidden', !lucid);
+    rating = 0; lucidAns = null; dreams = null; tags = [];
+    $('morning-save').disabled = true; $('morning-note').value = '';
+    ['rate', 'lucid-q', 'dreams-q'].forEach(id => $(id).querySelectorAll('button').forEach(b => b.classList.remove('on')));
+    renderTags();
     card.classList.remove('hidden');
   }
+  function renderTags() {
+    const box = $('morning-tags'); box.innerHTML = '';
+    const all = cfg.signs.slice(0, 12);
+    if (!all.length) { const p = document.createElement('span'); p.className = 'hint'; p.textContent = 'Add dream signs under Lucid dream, then tag them here.'; box.appendChild(p); return; }
+    all.forEach(s => { const b = document.createElement('button'); b.textContent = s; b.dataset.v = s; b.classList.toggle('on', tags.indexOf(s) >= 0); box.appendChild(b); });
+  }
   function bindMorning() {
-    $('rate').addEventListener('click', e => {
+    const pick = (id, set) => $(id).addEventListener('click', e => {
       const b = e.target.closest('button'); if (!b) return;
-      rating = +b.dataset.r;
-      $('rate').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-      $('morning-save').disabled = false;
+      set(b);
+      $(id).querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+    });
+    pick('rate', b => { rating = +b.dataset.r; $('morning-save').disabled = false; });
+    pick('lucid-q', b => { lucidAns = b.dataset.v; });
+    pick('dreams-q', b => { dreams = +b.dataset.v; });
+    $('morning-tags').addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      const i = tags.indexOf(b.dataset.v); if (i >= 0) tags.splice(i, 1); else tags.push(b.dataset.v);
+      b.classList.toggle('on', i < 0);
     });
     const finish = rated => {
-      const last = Engine.takeLastSession(); if (!last) return;
-      const log = load('sw.log', []);
-      log.unshift({ start: last.start, end: last.end, endedBy: last.endedBy, rating: rated ? rating : null,
-        note: rated ? $('morning-note').value.trim() : '', blind: !!last.cfg.blind, sham: !!last.sham,
-        blocks: last.blocks || 0, volume: last.cfg.volume, pattern: last.cfg.pattern, paused: last.audioPaused || null, nap: isNap(last.cfg) });
+      const last = takeLast(); if (!last) return;
+      const chain = load('sw.chain', null);
+      const first = last.cfg.session === 'cue' && chain && chain.last ? chain.last : null;
+      const lucid = isLucidChain(last);
+      const log = getLog();
+      log.unshift({ start: first ? first.start : last.start, end: last.end, endedBy: last.endedBy, rating: rated ? rating : null,
+        note: rated ? $('morning-note').value.trim() : '', blind: !!(first || last).cfg.blind, sham: !!(first || last).sham,
+        blocks: (first ? first.blocks : last.blocks) || 0, volume: last.cfg.volume, pattern: last.cfg.pattern, paused: last.audioPaused || null, nap: isNap(last.cfg),
+        lucidPractice: lucid, lucid: rated ? lucidAns : null, dreams: rated ? dreams : null, tags: rated ? tags.slice() : [],
+        sign: lucid ? ((first || last).cfg.sign || '') : '', breakAt: first ? chain.breakAt : null, cues: last.cues || 0, wokeMe: last.wokeMe || 0, moves: last.moves || 0 });
       save('sw.log', log.slice(0, 400));
+      save('sw.chain', null);
       $('morning').classList.add('hidden');
-      if (last.cfg.blind) toast(last.sham ? 'Reveal: last night was the silent (fake) one.' : 'Reveal: last night had real bursts.', 4500);
+      if (!lucid && last.cfg.blind) toast(last.sham ? 'Reveal: last night was the silent (fake) one.' : 'Reveal: last night had real bursts.', 4500);
+      else if (rated && lucidAns === 'yes') toast('Lucid! Saved to your journal.', 3500);
       else if (rated) toast('Saved');
+      renderLucidCard();
     };
     $('morning-save').addEventListener('click', () => finish(true));
     $('morning-skip').addEventListener('click', () => finish(false));
   }
-  function renderLog() {
-    const log = load('sw.log', []);
-    const list = $('log-list'); list.innerHTML = '';
-    if (!log.length) { $('log-summary').textContent = 'No nights yet. Rate the morning after a night and it shows up here.'; return; }
+
+  /* ---------- journal + stats ---------- */
+  function sleepSummary(log) {
     const avg = a => a.length ? (a.reduce((s, x) => s + x, 0) / a.length).toFixed(1) : '–';
     const nights = log.filter(n => !n.nap);
     const real = nights.filter(n => n.rating && !n.sham && n.blocks > 0).map(n => n.rating);
     const fake = nights.filter(n => n.rating && n.blind && n.sham).map(n => n.rating);
-    $('log-summary').textContent = fake.length
+    return fake.length
       ? `Average sleep rating: real nights ${avg(real)} (${real.length}), silent nights ${avg(fake)} (${fake.length}). Needs many nights before it means anything.`
       : `Average sleep rating with bursts: ${avg(real)} over ${real.length} night(s).`;
+  }
+  function renderLog() {
+    const log = getLog();
+    const list = $('log-list'); list.innerHTML = '';
+    if (!log.length) { $('log-summary').textContent = 'Nothing yet. After a night, the morning card on Tonight saves it here.'; return; }
+    const lucid = log.filter(n => n.lucid === 'yes').length;
+    $('log-summary').textContent = `${log.length} entries${lucid ? ` · ${lucid} lucid` : ''}. ${sleepSummary(log)}`;
     log.forEach(n => {
       const li = document.createElement('li');
       const d = new Date(n.start).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
-      const kind = (n.nap ? 'nap · ' : '') + (n.blind ? (n.sham ? 'blind · silent' : 'blind · real') : (n.blocks ? `${n.blocks} groups` : 'no bursts'));
-      li.innerHTML = `<span class="d"></span><span class="r"></span><span class="m"></span>`;
+      const kind = n.lucidPractice ? (n.lucid === 'yes' ? 'lucid' : n.lucid === 'unsure' ? 'lucid practice · not sure' : 'lucid practice')
+        : (n.nap ? 'nap · ' : '') + (n.blind ? (n.sham ? 'blind · silent' : 'blind · real') : (n.blocks ? `${n.blocks} groups` : 'no bursts'));
+      const extra = [n.dreams != null ? `${n.dreams === 3 ? '3+' : n.dreams} dreams` : '', (n.tags || []).join(', '), n.lucidPractice ? '' : `vol ${n.volume} · ${n.pattern}`].filter(Boolean).join(' · ');
+      li.innerHTML = '<span class="d"></span><span class="r"></span><span class="m"></span><span class="t"></span>';
       li.children[0].textContent = d;
       li.children[1].textContent = n.rating ? `${n.rating}/5` : '–';
-      li.children[2].textContent = `${kind} · vol ${n.volume} · ${n.pattern}${n.note ? ' · ' + n.note : ''}`;
+      li.children[2].textContent = kind + (extra ? ' · ' + extra : '');
+      li.children[2].classList.toggle('lucid-badge', n.lucid === 'yes');
+      li.children[3].textContent = n.note || '';
+      if (!n.note) li.children[3].remove();
       list.appendChild(li);
     });
+  }
+  function renderStats() {
+    const log = getLog();
+    const practice = log.filter(n => n.lucidPractice), yes = practice.filter(n => n.lucid === 'yes').length;
+    $('st-lucid').textContent = String(yes);
+    $('st-lucid-of').textContent = `of ${practice.length} practice night${practice.length === 1 ? '' : 's'}${practice.length ? ` (${Math.round(yes / practice.length * 100)}%)` : ''}`;
+    $('st-goal-fill').style.width = (practice.length ? Math.min(100, yes / practice.length * 100) : 0) + '%';
+    const counts = {};
+    log.forEach(n => (n.tags || []).forEach(t => { counts[t] = (counts[t] || 0) + 1; }));
+    const top = Object.keys(counts).sort((a, b) => counts[b] - counts[a]).slice(0, 6), max = top.length ? counts[top[0]] : 1;
+    const box = $('st-signs'); box.innerHTML = '';
+    if (!top.length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'Tag dream signs in the morning journal. The ones that keep coming back show up here, and make the best cues.'; box.appendChild(p); }
+    top.forEach(t => {
+      const r = document.createElement('div'); r.className = 'bar-row';
+      r.innerHTML = '<span class="bt"></span><span><span class="bb" style="display:block"></span></span><span class="bn"></span>';
+      r.querySelector('.bt').textContent = t; r.querySelector('.bb').style.width = (counts[t] / max * 100) + '%'; r.querySelector('.bn').textContent = String(counts[t]);
+      box.appendChild(r);
+    });
+    const rec = log.filter(n => n.dreams != null).slice(0, 14).map(n => n.dreams);
+    $('st-recall').textContent = rec.length ? (rec.reduce((s, x) => s + x, 0) / rec.length).toFixed(1) : '–';
+    $('st-sleep').textContent = sleepSummary(log);
   }
 
   /* ---------- boot ---------- */
@@ -315,18 +603,20 @@
     $('screen-row').classList.remove('hidden');
     if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   }
-  bindSetup(); bindHold(); bindMorning(); bindWatch();
+  $('version').textContent = 'Slowwave ' + (Engine.version ? Engine.version() : 'web');
+  bindSetup(); bindSigns(); bindHold(); bindBreak(); bindTraining(); bindMorning(); bindWatch();
   const s0 = Engine.status();
   const live = s => s && s.state && s.state !== 'idle';
   if (live(s0)) showNight();
-  else { renderSetup(); renderMorning(); if (s0 && s0.interrupted) toast('Last night was interrupted (the app was closed).', 4000); }
+  else { showSetup(); if (s0 && s0.interrupted) toast('Last night was interrupted (the app was closed).', 4000); }
   function refresh() {
     if (pollTimer) { tick(); return; }
+    if (!$('break').classList.contains('hidden') || !$('train').classList.contains('hidden')) return;
     const s = Engine.status();
     renderWatch();
-    if (live(s)) showNight(); else renderMorning();
+    if (live(s)) showNight(); else if (!enterBreakIfDue()) renderMorning();
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
   window.addEventListener('sw-resume', refresh);
-  window.__sw = { cfg, renderSetup, runCfg }; // for tests
+  window.__sw = { cfg, renderSetup, runCfg, showTab }; // for tests
 })();

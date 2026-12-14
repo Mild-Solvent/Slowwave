@@ -313,6 +313,8 @@
     lucid: true, // native only: red cue, cue session, movement pauses
     playCue(vol) { N.playCue(vol | 0); },
     cueWokeMe() { N.cueWokeMe(); },
+    endLucidBreak() { N.endLucidBreak(); },
+    dim(on) { N.dim(!!on); },
   };
 
   window.Engine = NativeEngine || WebEngine;

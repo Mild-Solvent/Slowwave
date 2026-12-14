@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#07080d">
+<meta name="theme-color" content="#111318">
 <meta name="color-scheme" content="dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -18,145 +18,258 @@
 <body>
 <div id="app">
 
-  <!-- ===== setup screen ===== -->
+  <!-- ===== main screen: four tabs ===== -->
   <main id="setup" class="screen">
-    <header class="top">
-      <div class="brand"><span class="dot"></span>slowwave</div>
-      <div class="top-actions">
-        <button class="icon-btn" id="btn-log" aria-label="Nights">☾</button>
-        <button class="icon-btn" id="btn-about" aria-label="How it works">i</button>
-      </div>
-    </header>
 
-    <section class="wave-hero" aria-hidden="true">
-      <svg class="wave" viewBox="0 0 800 120" preserveAspectRatio="none">
-        <path d="M0 60 C 50 10, 100 10, 150 60 S 250 110, 300 60 S 400 10, 450 60 S 550 110, 600 60 S 700 10, 750 60 S 850 110, 900 60" />
-      </svg>
-      <div class="pips" id="pips"></div>
-    </section>
-
-    <div class="modes chips" data-key="session" role="tablist">
-      <button data-v="night">Night</button><button data-v="nap">Nap</button>
-    </div>
-
-    <section id="morning" class="card morning hidden">
-      <div class="card-title" id="morning-title">Last night</div>
-      <p id="morning-summary" class="muted"></p>
-      <p class="q">How did you sleep?</p>
-      <div class="rate" id="rate">
-        <button data-r="1">1</button><button data-r="2">2</button><button data-r="3">3</button><button data-r="4">4</button><button data-r="5">5</button>
-      </div>
-      <input id="morning-note" class="note" maxlength="140" placeholder="Note (optional): woke up at 5, weird dreams…">
-      <div class="row-end">
-        <button class="link" id="morning-skip">Skip</button>
-        <button class="pill" id="morning-save" disabled>Save</button>
-      </div>
-    </section>
-
-    <section class="card watch" id="watch">
-      <div class="card-title">Stopwatch</div>
-      <div class="watch-row">
-        <div class="watch-time" id="watch-time">0:00:00</div>
-        <div class="watch-btns">
-          <button class="pill ghost" id="watch-reset">Reset</button>
-          <button class="pill" id="watch-go">Start</button>
+    <!-- ----- Tonight ----- -->
+    <section class="tab" id="tab-tonight" data-tab="tonight">
+      <header class="appbar">
+        <h1 id="plan-title">Tonight</h1>
+        <div class="seg modes chips" data-key="session" role="tablist" aria-label="Session">
+          <button data-v="night">Night</button><button data-v="nap">Nap</button>
         </div>
-      </div>
-      <p class="hint" id="watch-since">Tap Start and it keeps counting, even with the app closed.</p>
-    </section>
+      </header>
 
-    <section class="card tonight">
-      <div class="card-title" id="plan-title">Tonight</div>
-      <div class="timeline" id="timeline">
-        <div class="seg seg-delay" id="seg-delay"><span>☾</span></div>
-        <div class="seg seg-burst" id="seg-burst"><span>soft bursts</span></div>
-        <div class="seg seg-quiet" id="seg-quiet"><span>quiet</span></div>
-        <div class="seg seg-wake hidden" id="seg-wake"><span>⏰</span></div>
-      </div>
-      <div class="times" id="times"></div>
-    </section>
-
-    <section class="card">
-      <div class="field">
-        <div class="label-row"><label for="vol">Burst volume</label><span class="val" id="vol-val"></span></div>
-        <div class="vol-row">
-          <input type="range" id="vol" min="1" max="100" step="1">
-          <button class="pill ghost" id="btn-test">Test</button>
+      <section id="morning" class="card morning hidden">
+        <div class="card-head"><h2 id="morning-title">Last night</h2></div>
+        <p id="morning-summary" class="muted"></p>
+        <div class="field">
+          <span class="q">How did you sleep?</span>
+          <div class="rate" id="rate">
+            <button data-r="1">1</button><button data-r="2">2</button><button data-r="3">3</button><button data-r="4">4</button><button data-r="5">5</button>
+          </div>
         </div>
-        <p class="hint">Set it so you can just about hear the Test clicks lying down. Quieter is better: the point is not to wake you.</p>
-      </div>
+        <div class="field lucid-q hidden" id="lucid-q-field">
+          <span class="q">Were you lucid?</span>
+          <div class="chips" id="lucid-q">
+            <button data-v="yes">Yes</button><button data-v="unsure">Not sure</button><button data-v="no">No</button>
+          </div>
+        </div>
+        <div class="field">
+          <span class="q">Dreams you remember</span>
+          <div class="chips" id="dreams-q">
+            <button data-v="0">None</button><button data-v="1">1</button><button data-v="2">2</button><button data-v="3">3+</button>
+          </div>
+        </div>
+        <label class="field">
+          <span class="q">What did you dream?</span>
+          <textarea id="morning-note" class="note" rows="3" maxlength="2000" placeholder="Where were you, who was there, anything odd…"></textarea>
+        </label>
+        <div class="field">
+          <span class="q">Dream signs in it</span>
+          <div class="chips" id="morning-tags"></div>
+        </div>
+        <div class="row-end">
+          <button class="text-btn" id="morning-skip">Skip</button>
+          <button class="btn filled" id="morning-save" disabled>Save</button>
+        </div>
+      </section>
 
-      <div class="field night-only">
-        <div class="label-row"><label for="delay">Fall-asleep time</label><span class="val" data-val="delayMin"></span></div>
-        <input type="range" id="delay" class="num" data-key="delayMin" min="0" max="120" step="1">
-        <p class="hint">Silence (or the hiss) for this long, so the bursts start once you're asleep.</p>
-      </div>
+      <section class="card hero" id="hero">
+        <div class="hero-label" id="hero-label">Bursts end</div>
+        <div class="hero-time" id="hero-time">--</div>
+        <div class="hero-sub" id="hero-sub"></div>
+        <div class="timeline" id="timeline" aria-hidden="true">
+          <div class="seg seg-delay" id="seg-delay"></div>
+          <div class="seg seg-burst" id="seg-burst"></div>
+          <div class="seg seg-quiet" id="seg-quiet"></div>
+          <div class="seg seg-wake hidden" id="seg-wake"></div>
+        </div>
+        <div class="times" id="times"></div>
+      </section>
 
-      <div class="field night-only">
-        <div class="label-row"><label for="window">Burst window</label><span class="val" data-val="windowMin"></span></div>
-        <input type="range" id="window" class="num" data-key="windowMin" min="30" max="360" step="5">
-      </div>
-
-      <div class="field nap-only">
-        <div class="label-row"><label for="napdelay">Fall-asleep time</label><span class="val" data-val="napDelayMin"></span></div>
-        <input type="range" id="napdelay" class="num" data-key="napDelayMin" min="0" max="45" step="1">
-      </div>
-
-      <div class="field nap-only">
-        <div class="label-row"><label for="naplen">Nap length</label><span class="val" data-val="napMin"></span></div>
-        <input type="range" id="naplen" class="num" data-key="napMin" min="10" max="180" step="1">
-        <p class="hint">How long you want to sleep once you're asleep. Bursts play during the nap and stop a few minutes before a gentle alarm wakes you.</p>
-      </div>
-
-      <div class="field">
-        <div class="label-row"><span>Pattern</span></div>
-        <div class="chips" data-key="pattern">
+      <section class="card">
+        <div class="card-head"><h2>Pink noise</h2><span class="card-meta" id="pattern-meta"></span></div>
+        <div class="seg chips" data-key="pattern" aria-label="Pattern">
           <button data-v="rhythm">Rhythm</button><button data-v="pairs">Pairs</button>
         </div>
         <p class="hint" id="pattern-hint"></p>
-      </div>
-
-      <div class="field toggle-row night-only">
-        <div>
-          <div>Wake-up alarm</div>
-          <p class="hint">Soft chimes that slowly get louder. The bursts stop at least 10 min before it.</p>
+        <div class="field">
+          <div class="label-row"><label for="vol">Volume</label><span class="val" id="vol-val"></span></div>
+          <div class="vol-row">
+            <input type="range" id="vol" min="1" max="100" step="1">
+            <button class="btn tonal" id="btn-test">Test</button>
+          </div>
+          <div class="pips" id="pips" aria-hidden="true"></div>
+          <p class="hint">Just loud enough to hear the Test lying down. The point is not to wake you.</p>
         </div>
-        <button class="switch" id="sw-alarm" role="switch" aria-checked="false"><i></i></button>
-      </div>
-      <div class="field night-only hidden" id="alarm-field">
-        <div class="label-row"><label for="alarm-time">Alarm time</label><input type="time" id="alarm-time" class="time"></div>
-      </div>
+      </section>
 
-      <div class="field toggle-row">
-        <div>
-          <div>Pink noise while falling asleep</div>
-          <p class="hint">Soft steady hiss, fades out before the bursts start. Off all night on purpose.</p>
+      <section class="card night-only" id="lucid-card">
+        <div class="card-head"><h2>Lucid dream</h2>
+          <button class="switch" id="sw-lucid" role="switch" aria-checked="false" aria-label="Lucid dream tonight"><i></i></button>
         </div>
-        <button class="switch" id="sw-lull" role="switch" aria-checked="false"><i></i></button>
-      </div>
-      <div class="field lull-vol hidden" id="lull-vol-field">
-        <div class="label-row"><label for="lullvol">Hiss volume</label><span class="val" id="lull-val"></span></div>
-        <input type="range" id="lullvol" min="1" max="100" step="1">
-      </div>
+        <p class="hint" id="lucid-hint">Wakes you once for a short red-screen break, then cues you back into a dream.</p>
+        <div class="lucid-on" id="lucid-on">
+          <button class="list-row" id="btn-sign"><span><span class="row-title">Dream sign</span><span class="row-sub" id="sign-val">Pick one</span></span><span class="chev" aria-hidden="true">›</span></button>
+          <div class="list-row static">
+            <span><span class="row-title">Red cue</span><span class="row-sub">A soft tone and a red flash that mean "I'm dreaming"</span></span>
+            <button class="switch" id="sw-cue" role="switch" aria-checked="true" aria-label="Red cue"><i></i></button>
+          </div>
+          <button class="btn tonal wide" id="btn-train">Train the cue</button>
+          <p class="hint warnline hidden" id="lucid-week"></p>
+        </div>
+        <p class="hint hidden" id="lucid-web">Lucid mode runs in the Android app (it needs the phone's alarm and motion sensor).</p>
+      </section>
 
-      <div class="field toggle-row night-only">
-        <div>
-          <div>Blind test</div>
-          <p class="hint">Each night is randomly real or silent (fake). You rate the morning first, then find out which it was.</p>
+      <section class="card watch" id="watch">
+        <div class="card-head"><h2>Stopwatch</h2></div>
+        <div class="watch-row">
+          <div class="watch-time" id="watch-time">0:00:00</div>
+          <div class="watch-btns">
+            <button class="btn outlined" id="watch-reset">Reset</button>
+            <button class="btn filled" id="watch-go">Start</button>
+          </div>
         </div>
-        <button class="switch" id="sw-blind" role="switch" aria-checked="false"><i></i></button>
-      </div>
+        <p class="hint" id="watch-since">Tap Start and it keeps counting, even with the app closed.</p>
+      </section>
 
-      <div class="field toggle-row web-only hidden" id="screen-row">
-        <div>
-          <div>Keep screen on</div>
-          <p class="hint">Safer on iPad: a locked iPad may pause web audio. The screen goes black and dim.</p>
-        </div>
-        <button class="switch" id="sw-screen" role="switch" aria-checked="false"><i></i></button>
-      </div>
+      <button class="start" id="btn-start">Start night</button>
     </section>
 
-    <button class="start" id="btn-start">Start night</button>
+    <!-- ----- Journal ----- -->
+    <section class="tab hidden" id="tab-journal" data-tab="journal">
+      <header class="appbar"><h1>Journal</h1></header>
+      <p id="log-summary" class="muted"></p>
+      <ul class="log" id="log-list"></ul>
+    </section>
+
+    <!-- ----- Stats ----- -->
+    <section class="tab hidden" id="tab-stats" data-tab="stats">
+      <header class="appbar"><h1>Stats</h1></header>
+      <section class="card">
+        <div class="card-head"><h2>Lucid nights</h2></div>
+        <div class="kpi"><span class="kpi-num" id="st-lucid">0</span><span class="kpi-of" id="st-lucid-of">of 0 practice nights</span></div>
+        <div class="goal"><div class="goal-fill" id="st-goal-fill"></div><div class="goal-mark" title="Realistic goal"></div></div>
+        <p class="hint">A realistic goal is about 1 practice night in 6. Labs get about half of people lucid in one session, at home it takes practice. No method gets 100%.</p>
+        <div class="field">
+          <span class="q">Before Slowwave, how often were you lucid?</span>
+          <div class="chips" data-key="baseline">
+            <button data-v="never">Never</button><button data-v="year">A few times a year</button><button data-v="month">Monthly</button><button data-v="week">Weekly</button>
+          </div>
+        </div>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>Your dream signs</h2></div>
+        <div id="st-signs" class="bars"></div>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>Dream recall</h2></div>
+        <div class="kpi"><span class="kpi-num" id="st-recall">–</span><span class="kpi-of">dreams per morning, last 14 entries</span></div>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>Sleep with bursts</h2></div>
+        <p class="muted" id="st-sleep"></p>
+      </section>
+      <section class="card info">
+        <div class="card-head"><h2>Galantamine</h2></div>
+        <p>The one supplement with a solid lucid dreaming trial. In a 2018 double-blind study (121 people, during a wake-back-to-bed break plus the MILD technique), 42% were lucid on the higher-dose night against 14% on placebo.</p>
+        <p>It's a prescription drug for Alzheimer's in most countries. About 12% had mild side effects (upset stomach, insomnia, next-day tiredness). People with asthma, heart rhythm problems or severe mental illness, or on beta-blockers, were left out of the study.</p>
+        <p class="muted">Only with a doctor. Slowwave will never suggest a dose.</p>
+      </section>
+    </section>
+
+    <!-- ----- Settings ----- -->
+    <section class="tab hidden" id="tab-settings" data-tab="settings">
+      <header class="appbar"><h1>Settings</h1></header>
+
+      <h3 class="group">Night</h3>
+      <section class="card">
+        <div class="field">
+          <div class="label-row"><label for="delay">Fall-asleep time</label><span class="val" data-val="delayMin"></span></div>
+          <input type="range" id="delay" class="num" data-key="delayMin" min="0" max="120" step="1">
+          <p class="hint">Silence (or the hiss) for this long, so the bursts start once you're asleep.</p>
+        </div>
+        <div class="field">
+          <div class="label-row"><label for="window">Burst window</label><span class="val" data-val="windowMin"></span></div>
+          <input type="range" id="window" class="num" data-key="windowMin" min="30" max="360" step="5">
+        </div>
+        <div class="field toggle-row">
+          <div><div>Wake-up alarm</div><p class="hint">Soft chimes that slowly get louder. The bursts stop at least 10 min before it. On lucid nights it rings after the break.</p></div>
+          <button class="switch" id="sw-alarm" role="switch" aria-checked="false" aria-label="Wake-up alarm"><i></i></button>
+        </div>
+        <div class="field hidden" id="alarm-field">
+          <div class="label-row"><label for="alarm-time">Alarm time</label><input type="time" id="alarm-time" class="time"></div>
+        </div>
+        <div class="field toggle-row">
+          <div><div>Blind test</div><p class="hint">Each night is randomly real or silent. You rate the morning first, then find out which it was.</p></div>
+          <button class="switch" id="sw-blind" role="switch" aria-checked="false" aria-label="Blind test"><i></i></button>
+        </div>
+      </section>
+
+      <h3 class="group">Nap</h3>
+      <section class="card">
+        <div class="field">
+          <div class="label-row"><label for="napdelay">Fall-asleep time</label><span class="val" data-val="napDelayMin"></span></div>
+          <input type="range" id="napdelay" class="num" data-key="napDelayMin" min="0" max="45" step="1">
+        </div>
+        <div class="field">
+          <div class="label-row"><label for="naplen">Nap length</label><span class="val" data-val="napMin"></span></div>
+          <input type="range" id="naplen" class="num" data-key="napMin" min="10" max="180" step="1">
+          <p class="hint">How long you sleep once you're asleep. Bursts stop a few minutes before a gentle alarm.</p>
+        </div>
+      </section>
+
+      <h3 class="group">Lucid dream</h3>
+      <section class="card">
+        <div class="field">
+          <div class="label-row"><label for="wbtb">Break comes after</label><span class="val" data-val="wbtbMin"></span></div>
+          <input type="range" id="wbtb" class="num" data-key="wbtbMin" min="300" max="420" step="15">
+          <p class="hint">Counted from falling asleep. About 5½ to 6 h lands in the long dream-heavy sleep; never under 5 h.</p>
+        </div>
+        <div class="field">
+          <div class="label-row"><label for="breaklen">Red break</label><span class="val" data-val="breakMin"></span></div>
+          <input type="range" id="breaklen" class="num" data-key="breakMin" min="10" max="30" step="1">
+        </div>
+        <div class="field">
+          <div class="label-row"><label for="cuevol">Cue volume</label><span class="val" id="cuevol-val"></span></div>
+          <div class="vol-row">
+            <input type="range" id="cuevol" class="num" data-key="cueVol" min="1" max="100" step="1">
+            <button class="btn tonal" id="btn-cue-test">Test</button>
+          </div>
+          <p class="hint">In sleep the cue starts quieter than this and creeps up. It pauses 5 min when you move and 45 min if a cue woke you.</p>
+        </div>
+        <div class="field">
+          <div class="label-row"><label for="cuedelay">Fall back asleep</label><span class="val" data-val="cueDelayMin"></span></div>
+          <input type="range" id="cuedelay" class="num" data-key="cueDelayMin" min="5" max="45" step="5">
+        </div>
+        <div class="field">
+          <div class="label-row"><label for="cuewin">Cue window</label><span class="val" data-val="cueWindowMin"></span></div>
+          <input type="range" id="cuewin" class="num" data-key="cueWindowMin" min="30" max="180" step="15">
+        </div>
+        <div class="field">
+          <div class="label-row"><label for="perweek">Lucid nights per week</label><span class="val" id="perweek-val"></span></div>
+          <input type="range" id="perweek" class="num" data-key="lucidPerWeek" min="1" max="7" step="1">
+          <p class="hint">The break costs some sleep. Past this, Slowwave reminds you; it never blocks you.</p>
+        </div>
+      </section>
+
+      <h3 class="group">Sound</h3>
+      <section class="card">
+        <div class="field toggle-row">
+          <div><div>Pink noise while falling asleep</div><p class="hint">Soft steady hiss that fades out before the bursts start.</p></div>
+          <button class="switch" id="sw-lull" role="switch" aria-checked="false" aria-label="Pink noise while falling asleep"><i></i></button>
+        </div>
+        <div class="field hidden" id="lull-vol-field">
+          <div class="label-row"><label for="lullvol">Hiss volume</label><span class="val" id="lull-val"></span></div>
+          <input type="range" id="lullvol" min="1" max="100" step="1">
+        </div>
+        <div class="field toggle-row web-only hidden" id="screen-row">
+          <div><div>Keep screen on</div><p class="hint">Safer on iPad: a locked iPad may pause web audio. The screen goes black.</p></div>
+          <button class="switch" id="sw-screen" role="switch" aria-checked="false" aria-label="Keep screen on"><i></i></button>
+        </div>
+      </section>
+
+      <button class="list-row card-row" id="btn-about"><span><span class="row-title">How it works</span><span class="row-sub">The science behind the bursts and the lucid break</span></span><span class="chev" aria-hidden="true">›</span></button>
+      <p class="foot" id="version"></p>
+    </section>
+
+    <nav class="navbar" id="navbar">
+      <button data-tab="tonight" class="on"><span class="ind"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></span>Tonight</button>
+      <button data-tab="journal" id="btn-log"><span class="ind"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/></svg></span>Journal</button>
+      <button data-tab="stats"><span class="ind"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V5M19 20v-6"/></svg></span>Stats</button>
+      <button data-tab="settings"><span class="ind"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg></span>Settings</button>
+    </nav>
   </main>
 
   <!-- ===== night screen ===== -->
@@ -169,11 +282,59 @@
       <div class="stats" id="n-stats"></div>
       <div class="warn hidden" id="n-warn"></div>
     </div>
-    <button class="hold" id="btn-stop"><span class="hold-fill"></span><span class="hold-label" id="hold-label">Hold to wake up</span></button>
+    <div class="night-btns">
+      <button class="woke hidden" id="btn-cue-woke">A cue woke me</button>
+      <button class="hold" id="btn-stop"><span class="hold-fill"></span><span class="hold-label" id="hold-label">Hold to wake up</span></button>
+    </div>
+  </main>
+
+  <!-- ===== red break (wake back to bed) ===== -->
+  <main id="break" class="screen red hidden">
+    <div class="red-top">
+      <div class="red-phase">Lucid break</div>
+      <div class="red-big" id="b-time">15:00</div>
+      <div class="red-sub" id="b-sub">Stay up until the timer ends, then back to sleep.</div>
+    </div>
+    <ol class="red-steps">
+      <li><b>Remember the dream.</b> Where were you, who was there, what happened. Go over it twice.</li>
+      <li><b>Say it.</b> <span id="b-intent">"Next time I'm dreaming, I'll notice I'm dreaming."</span></li>
+      <li><b>Picture it.</b> You're back in that dream, you spot <span id="b-sign">something odd</span>, you realise it's a dream and stay calm.</li>
+      <li><b>Go back to sleep</b> holding that picture until you drift off.</li>
+    </ol>
+    <div class="red-btns">
+      <button class="red-btn" id="btn-back-to-sleep">Back to sleep</button>
+      <button class="red-link" id="btn-break-up">I'm up for the day</button>
+    </div>
+  </main>
+
+  <!-- ===== cue training ===== -->
+  <main id="train" class="screen red hidden">
+    <div class="flash" id="t-flash"></div>
+    <div class="red-top">
+      <div class="red-phase">Train the cue</div>
+      <div class="red-big" id="t-count">1 / 4</div>
+      <div class="red-sub" id="t-text">Close your eyes. Each time you hear the tone and see red, think: "I'm dreaming."</div>
+    </div>
+    <div class="red-btns">
+      <button class="red-btn hidden" id="btn-train-start">Start night</button>
+      <button class="red-link" id="btn-train-close">Close</button>
+    </div>
   </main>
 
   <!-- ===== sheets ===== -->
   <div class="scrim hidden" id="scrim"></div>
+
+  <section class="sheet hidden" id="sheet-sign" aria-label="Dream sign">
+    <div class="grab"></div>
+    <h2>Tonight's dream sign</h2>
+    <p class="muted">Something that keeps showing up in your dreams. In the break you rehearse spotting it.</p>
+    <div class="chips" id="sign-list"></div>
+    <div class="add-row">
+      <input id="sign-input" class="note" maxlength="40" placeholder="Add your own">
+      <button class="btn tonal" id="sign-add">Add</button>
+    </div>
+    <button class="btn filled wide" data-close>Done</button>
+  </section>
 
   <section class="sheet hidden" id="sheet-about" aria-label="How it works">
     <div class="grab"></div>
@@ -181,29 +342,18 @@
     <p>In deep sleep your brain makes big, slow waves, about one a second, and each one comes with a pulse of brain fluid (CSF) washing through. In September 2026 an MIT team (Levitt, Lewis et al., <i>Science Translational Medicine</i>) played 50&nbsp;ms bursts of pink noise to sleeping people, and the bursts made those slow waves, and the fluid flow that follows them, stronger.</p>
     <h3>What Slowwave plays</h3>
     <ul>
-      <li>The same sound: short, soft 50&nbsp;ms bursts of pink noise.</li>
-      <li>Only after you've fallen asleep, in the first hours of the night, when most deep sleep happens.</li>
-      <li><b>Rhythm</b>: groups of 5 bursts at slow-wave pace (about 0.8 per second). <b>Pairs</b>: 2 bursts, then a long rest.</li>
-      <li>Then silence for the rest of the night, so the dream-heavy morning sleep is left alone.</li>
-      <li><b>Nap</b>: the same in short, with a gentle alarm at the end.</li>
+      <li>Short, soft 50&nbsp;ms bursts of pink noise, only after you've fallen asleep, in the first hours of the night.</li>
+      <li><b>Rhythm</b>: groups of 5 bursts at slow-wave pace. <b>Pairs</b>: 2 bursts, then a long rest.</li>
+      <li>Then silence, so the dream-heavy morning sleep is left alone.</li>
     </ul>
-    <h3>Getting the most out of it</h3>
+    <h3>Lucid dream nights</h3>
     <ul>
-      <li>Keep the bursts quiet: just loud enough to hear while you lie awake. If one ever wakes you, turn it down.</li>
-      <li>Rate your mornings. With <b>Blind test</b> on, some nights are silent and you only find out after rating, so you can see what the bursts really do for you.</li>
+      <li>The best-tested home method is <b>wake back to bed</b> plus <b>MILD</b>: wake about 5½ to 6 h after falling asleep, recall the dream, set the intention to notice you're dreaming, picture it, and fall back asleep quickly.</li>
+      <li>The <b>red cue</b> is optional: you link a soft tone and a red flash to "I'm dreaming" before sleep, then faint tones play during the later sleep. Home results for cues are mixed, so it's an extra, not the core.</li>
+      <li>Expect about 1 lucid night in 6 with practice. Reality checks alone don't do much.</li>
     </ul>
-    <h3>Later</h3>
-    <p>There's a hook for an EEG headband, which could fire each burst right on the peak of a slow wave, like in the study.</p>
-    <p class="muted small">Source: MIT News, 9 Sep 2026, "A pink noise burst may mean more restorative sleep".</p>
-    <button class="pill wide" data-close>Got it</button>
-  </section>
-
-  <section class="sheet hidden" id="sheet-log" aria-label="Nights">
-    <div class="grab"></div>
-    <h2>Nights</h2>
-    <div id="log-summary" class="muted"></div>
-    <ul class="log" id="log-list"></ul>
-    <button class="pill wide" data-close>Close</button>
+    <p class="muted small">Sources: MIT News, 9 Sep 2026; Aspy et al. 2017 and 2020; Stumbrys et al. 2012; LaBerge et al. 2018; Konkoly et al. 2024.</p>
+    <button class="btn filled wide" data-close>Got it</button>
   </section>
 
   <div class="toast hidden" id="toast"></div>
