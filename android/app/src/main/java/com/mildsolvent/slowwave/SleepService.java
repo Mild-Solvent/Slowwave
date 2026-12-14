@@ -114,6 +114,7 @@ public class SleepService extends Service {
             running = true;
             prefs(ctx).edit().putString("active", snapshot("active").toString()).apply();
             if (wakeWall > 0) scheduleAlarm(ctx, wakeWall);
+            if (cueS) tellDreamin(ctx, Math.max(burstEndWall, startWall + 30 * 60_000L));
             return plan();
         }
     }
@@ -146,6 +147,18 @@ public class SleepService extends Service {
         return cfg != null && "night".equals(cfg.optString("session", "night")) && cfg.optBoolean("lucid", false);
     }
     static boolean isCueSession() { return cfg != null && "cue".equals(cfg.optString("session", "night")); }
+
+    /**
+     * Tell Dreamin Time (if installed) that the lucid break and the cue sleep after it run until
+     * this time: it keeps YouTube closed, doesn't count the phone as "awake" and rings no bells.
+     * 0 ends it. Harmless when Dreamin Time isn't there.
+     */
+    static void tellDreamin(Context ctx, long until) {
+        try {
+            ctx.sendBroadcast(new Intent("com.mildsolvent.dreamintime.LUCID_BREAK")
+                    .setPackage("com.mildsolvent.dreamintime").putExtra("until", until));
+        } catch (Exception ignored) { }
+    }
 
     /** The phone moved (someone turned over): no cues for 5 min. */
     static void noteMovement() {
@@ -235,6 +248,8 @@ public class SleepService extends Service {
             running = false;
             stopFlag = true;
             cancelAlarm(ctx);
+            // the lucid alarm stopped by hand starts the break: keep Dreamin Time's exception; else end it
+            if (isCueSession() || (isLucidNight() && !"woke".equals(endedBy))) tellDreamin(ctx, 0);
             try {
                 JSONObject last = snapshot(endedBy).put("end", at).put("blocks", sham ? 0 : blocks);
                 prefs(ctx).edit().remove("active").putString("last", last.toString()).apply();
@@ -294,6 +309,7 @@ public class SleepService extends Service {
         if (!running) { shutdown(); return START_NOT_STICKY; }
         long now = System.currentTimeMillis();
         if (ACTION_WAKE.equals(action) || isRinging()) {
+            if (isLucidNight()) tellDreamin(this, wakeWall + 90 * 60_000L); // red break + falling asleep again
             holdWakeLock(endWall - now + 60_000L);
             lightScreen();
             if (alarmThread == null || !alarmThread.isAlive()) {

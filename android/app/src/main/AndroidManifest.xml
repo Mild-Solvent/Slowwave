@@ -5,6 +5,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- lets the lucid break tell Dreamin Time (another of father's apps) to keep YouTube closed -->
+    <queries>
+        <package android:name="com.mildsolvent.dreamintime" />
+    </queries>
     <!-- the "night running · Stop" notification on Android 13+ -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- wake-up alarm: a real alarm clock that fires on time even in battery saver / Doze -->
