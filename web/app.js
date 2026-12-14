@@ -144,7 +144,7 @@
   }
   function drawHypno(n) {
     const svg = $('hypno'); if (!svg) return;
-    const t0 = n.plan.start, t1 = n.morning + 10 * 60000, X0 = 30, X1 = 354;
+    const t0 = n.plan.start, t1 = n.morning + 10 * 60000, X0 = 46, X1 = 350;
     const x = t => (X0 + (t - t0) / (t1 - t0) * (X1 - X0)).toFixed(1);
     let line = '', rem = '', prevRem = false;
     for (let t = t0; t <= t1; t += 2 * 60000) {
@@ -157,7 +157,7 @@
     const lbl = (t, txt, cls, y) => `<text class="h-mark ${cls || ''}" x="${x(t)}" y="${y || 7}" text-anchor="middle">${txt}</text>`;
     const cueOn = cfg.cueOn !== false;
     svg.innerHTML = '<defs><linearGradient id="hgrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ada2ff" stop-opacity=".28"/><stop offset="1" stop-color="#ada2ff" stop-opacity="0"/></linearGradient></defs>'
-      + ['awake', 'rem', 'light', 'deep'].map(k => `<line class="grid" x1="${X0}" x2="${X1}" y1="${LV[k]}" y2="${LV[k]}"/><text class="lvl" x="0" y="${LV[k] + 3}">${k === 'rem' ? 'REM' : k[0].toUpperCase() + k.slice(1)}</text>`).join('')
+      + ['awake', 'rem', 'light', 'deep'].map(k => `<line class="grid" x1="${X0}" x2="${X1}" y1="${LV[k]}" y2="${LV[k]}"/><text class="lvl" x="12" y="${LV[k] + 3}">${k === 'rem' ? 'REM' : k[0].toUpperCase() + k.slice(1)}</text>`).join('')
       + band(n.plan.burstStart, n.plan.burstEnd, 'h-burst') + (cueOn ? band(n.back, n.cueEnd, 'h-cue') : '')
       + `<path class="h-area" d="${line} L${x(t1)} 112 L${x(t0)} 112 Z"/><path class="h-line" d="${line}"/><path class="h-rem" d="${rem}"/>`
       + band(n.brk, n.brkEnd, 'h-break')
