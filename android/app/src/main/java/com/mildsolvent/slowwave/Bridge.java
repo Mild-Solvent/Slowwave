@@ -47,6 +47,14 @@ final class Bridge {
         } catch (Exception e) { return "{\"ok\":false}"; }
     }
 
+    /** Plays one lucid cue now (cue test and the pre-sleep training). */
+    @JavascriptInterface
+    public void playCue(int vol) { SleepService.playCue(vol); }
+
+    /** "A cue woke me": no cues for 45 min. */
+    @JavascriptInterface
+    public void cueWokeMe() { SleepService.cueWokeMe(); }
+
     @JavascriptInterface
     public String peekLastSession() { return SleepService.prefs(act).getString("last", ""); }
 

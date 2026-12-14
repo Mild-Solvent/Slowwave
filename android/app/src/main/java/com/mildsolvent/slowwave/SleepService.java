@@ -10,6 +10,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioTrack;
@@ -33,6 +37,11 @@ import java.util.Date;
  * Runs as a foreground media service with a partial wake lock while it plays, so it keeps going with
  * the screen off. Timing is driven by the audio sample clock: the thread writes a continuous stream
  * (mostly silence) to an AudioTrack, so every burst lands exactly where the plan says.
+ *
+ * Lucid mode (night only): the alarm becomes the wake-back-to-bed alarm, about 5.75 h after falling
+ * asleep, and the first 15 min carry 12 training cues. After the red break the UI starts a "cue"
+ * session: time to fall asleep again, then faint cues every 20 to 40 s, louder step by step, paused
+ * 5 min after movement and 45 min after "a cue woke me". The morning alarm belongs to that session.
  */
 public class SleepService extends Service {
     static final String ACTION_STOP = "com.mildsolvent.slowwave.STOP";
@@ -51,6 +60,10 @@ public class SleepService extends Service {
     private static volatile boolean stopFlag;
     private static volatile int blocks;
     private static volatile long pendingPair = -1; // EEG hook: >=0 means "play a pair now"
+    // lucid cues
+    static final long MOVE_PAUSE_MS = 5 * 60_000L, WOKE_PAUSE_MS = 45 * 60_000L;
+    private static volatile long pauseUntil;
+    private static volatile int cues, trainCues, moves, wokeMe;
     private static Thread audioThread, alarmThread;
 
     /** Called by the Bridge (binder thread). Sets up the session synchronously so status() is right away correct. */
@@ -59,16 +72,32 @@ public class SleepService extends Service {
             if (running) finish(ctx, "stopped", System.currentTimeMillis());
             cfg = c;
             startWall = System.currentTimeMillis();
-            boolean nap = "nap".equals(c.optString("session", "night"));
-            long bStart = startWall + Math.round((nap ? c.optDouble("napDelayMin", 10) : c.optDouble("delayMin", 30)) * 60_000L);
-            long bEnd, wake = 0;
-            if (nap) {
+            String session = c.optString("session", "night");
+            boolean nap = "nap".equals(session), cueS = "cue".equals(session);
+            long bStart, bEnd, wake = 0;
+            if (cueS) {
+                // after the lucid break: fall asleep again, then the cue window; the morning alarm lives here
+                bStart = startWall + Math.round(c.optDouble("cueDelayMin", 20) * 60_000L);
+                bEnd = bStart + Math.round(c.optDouble("cueWindowMin", 120) * 60_000L);
+                if (c.optBoolean("alarmOn", false)) {
+                    wake = nextClock(startWall, c.optString("alarmTime", "09:30"));
+                    bEnd = Math.min(bEnd, wake - 10 * 60_000L);
+                }
+                if (!c.optBoolean("cueOn", true)) bStart = bEnd = startWall;
+            } else if (nap) {
+                bStart = startWall + Math.round(c.optDouble("napDelayMin", 10) * 60_000L);
                 long len = Math.round(c.optDouble("napMin", 30) * 60_000L);
                 wake = bStart + len;
                 bEnd = wake - Math.min(5 * 60_000L, len / 6);
             } else {
+                bStart = startWall + Math.round(c.optDouble("delayMin", 30) * 60_000L);
                 bEnd = bStart + Math.round(c.optDouble("windowMin", 180) * 60_000L);
-                if (c.optBoolean("alarmOn", false)) {
+                if (c.optBoolean("lucid", false)) {
+                    // wake back to bed: wbtbMin after falling asleep, never under 5 h
+                    double after = Math.max(300, c.optDouble("wbtbMin", 345));
+                    wake = startWall + Math.round((c.optDouble("delayMin", 30) + after) * 60_000L);
+                    bEnd = Math.min(bEnd, wake - 10 * 60_000L);
+                } else if (c.optBoolean("alarmOn", false)) {
                     wake = nextClock(startWall, c.optString("alarmTime", "09:30"));
                     bEnd = Math.min(bEnd, wake - 10 * 60_000L);
                 }
@@ -78,8 +107,9 @@ public class SleepService extends Service {
             burstEndWall = Math.max(bStart, bEnd);
             wakeWall = wake;
             endWall = wake > 0 ? wake + Math.round(c.optDouble("alarmMin", 5) * 60_000L) : burstEndWall;
-            sham = !nap && c.optBoolean("blind", false) && Math.random() < 0.5;
+            sham = "night".equals(session) && c.optBoolean("blind", false) && Math.random() < 0.5;
             blocks = 0;
+            pauseUntil = 0; cues = 0; trainCues = 0; moves = 0; wokeMe = 0;
             stopFlag = false;
             running = true;
             prefs(ctx).edit().putString("active", snapshot("active").toString()).apply();
@@ -101,12 +131,34 @@ public class SleepService extends Service {
 
     static JSONObject plan() throws JSONException {
         return new JSONObject().put("start", startWall).put("burstStart", burstStartWall).put("burstEnd", burstEndWall)
-                .put("wakeAt", wakeWall > 0 ? (Object) wakeWall : JSONObject.NULL).put("end", endWall);
+                .put("wakeAt", wakeWall > 0 ? (Object) wakeWall : JSONObject.NULL).put("end", endWall)
+                .put("session", cfg == null ? "night" : cfg.optString("session", "night"))
+                .put("lucid", isLucidNight());
     }
 
     private static JSONObject snapshot(String endedBy) throws JSONException {
         return new JSONObject().put("start", startWall).put("plan", plan()).put("cfg", cfg)
-                .put("sham", sham).put("endedBy", endedBy).put("platform", "android");
+                .put("sham", sham).put("endedBy", endedBy).put("platform", "android")
+                .put("cues", cues).put("trainCues", trainCues).put("moves", moves).put("wokeMe", wokeMe);
+    }
+
+    static boolean isLucidNight() {
+        return cfg != null && "night".equals(cfg.optString("session", "night")) && cfg.optBoolean("lucid", false);
+    }
+    static boolean isCueSession() { return cfg != null && "cue".equals(cfg.optString("session", "night")); }
+
+    /** The phone moved (someone turned over): no cues for 5 min. */
+    static void noteMovement() {
+        long now = System.currentTimeMillis();
+        if (now >= pauseUntil) moves++;
+        pauseUntil = Math.max(pauseUntil, now + MOVE_PAUSE_MS);
+    }
+
+    /** "A cue woke me": no cues for 45 min. */
+    static void cueWokeMe() {
+        if (!running) return;
+        wokeMe++;
+        pauseUntil = Math.max(pauseUntil, System.currentTimeMillis() + WOKE_PAUSE_MS);
     }
 
     private static String stateAt(long t) {
@@ -159,6 +211,8 @@ public class SleepService extends Service {
                 if ("idle".equals(st)) st = wakeWall > 0 ? "waking" : "bursting"; // the audio thread is about to finish
                 JSONObject s = new JSONObject().put("plan", plan()).put("cfg", cfg).put("state", st);
                 s.put("blocks", sham ? JSONObject.NULL : blocks);
+                s.put("cues", cues).put("trainCues", trainCues).put("moves", moves).put("wokeMe", wokeMe)
+                        .put("pausedUntil", pauseUntil > now ? (Object) pauseUntil : JSONObject.NULL);
                 return s;
             }
             String active = prefs(ctx).getString("active", null);
@@ -249,12 +303,14 @@ public class SleepService extends Service {
             }
         } else if (now < burstEndWall) {
             holdWakeLock(burstEndWall - now + 10 * 60_000L);
+            if (isCueSession()) startMotion();
             if (audioThread == null || !audioThread.isAlive()) {
                 audioThread = new Thread(this::play, "slowwave-audio");
                 audioThread.setPriority(Thread.MAX_PRIORITY);
                 audioThread.start();
             }
         }
+        else if (wakeWall <= 0) { finish(this, "done", now); shutdown(); } // nothing left to play or ring
         // else: quiet until the alarm; the alarm clock wakes us, no wake lock needed
         return START_NOT_STICKY;
     }
@@ -312,6 +368,17 @@ public class SleepService extends Service {
         final float hGain = Engine.hissGain(c.optInt("lullVol", 30));
         final long fadeOutN = Math.min(120L * R, burstStartN), fadeInN = Math.min(3L * R, Math.max(1, burstStartN - fadeOutN));
         final boolean eeg = "eeg".equals(c.optString("mode", "timed"));
+        final String session = c.optString("session", "night");
+        final boolean cueMode = "cue".equals(session) && c.optBoolean("cueOn", true);
+        final boolean train = "night".equals(session) && c.optBoolean("lucid", false) && c.optBoolean("cueOn", true);
+        final boolean bursts = !"cue".equals(session);
+        final float[] cueSnd = cueMode || train ? Engine.renderCue() : null;
+        final int cueVol = c.optInt("cueVol", 40);
+        final long trainFirstN = 60L * R, trainStepN = 75L * R; // 12 cues over the first 15 min
+        final java.util.Random rnd = new java.util.Random();
+        long cueAt = -1, nextCueN = burstStartN;
+        float cueG = 0f;
+        int level = 0;
 
         float[][] bank = new float[8][];
         for (int k = 0; k < bank.length; k++) bank[k] = Engine.renderBurst();
@@ -330,6 +397,19 @@ public class SleepService extends Service {
         try {
             while (!stopFlag && n < burstEndN) {
                 if (pendingPair >= 0) { pendingPair = -1; if (eeg) pairAt = n; }
+                if (cueSnd != null && cueAt < 0) {
+                    if (cueMode && n >= burstStartN && n >= nextCueN) {
+                        long now = System.currentTimeMillis();
+                        if (now < pauseUntil) { nextCueN = n + (pauseUntil - now) * R / 1000; level = 0; }
+                        else {
+                            // start 15 steps under the chosen volume and creep up one step per cue
+                            cueAt = n; cueG = Engine.cueGain(cueVol - 15 + Math.min(15, level)); level++; cues++;
+                            nextCueN = n + (20_000L + rnd.nextInt(20_001)) * R / 1000;
+                        }
+                    } else if (train && trainCues < 12 && n < burstStartN && n >= trainFirstN + trainCues * trainStepN) {
+                        cueAt = n; cueG = Engine.cueGain(cueVol); trainCues++;
+                    }
+                }
                 for (int i = 0; i < CH; i++) {
                     long g = n + i;
                     float v = 0f;
@@ -340,7 +420,11 @@ public class SleepService extends Service {
                         if (toBurst < fadeOutN) env *= (float) toBurst / fadeOutN;
                         v += hiss.next() * hGain * env;
                     }
-                    if (!silent && !eeg && g >= burstStartN) {
+                    if (cueAt >= 0) {
+                        long d = g - cueAt;
+                        if (d < cueSnd.length) v += cueSnd[(int) d] * cueG; else cueAt = -1;
+                    }
+                    if (bursts && !silent && !eeg && g >= burstStartN) {
                         long pos = (g - burstStartN) % periodN;
                         long k = pos / intervalN, off = pos % intervalN;
                         if (k < p.bursts && off < burstLen) {
@@ -368,6 +452,7 @@ public class SleepService extends Service {
         } finally {
             try { track.pause(); track.flush(); track.stop(); } catch (Exception ignored) { }
             track.release();
+            stopMotion();
         }
         if (stopFlag) { shutdown(); return; }
         if (wakeWall > 0 && "done".equals(endedBy)) {
@@ -408,7 +493,42 @@ public class SleepService extends Service {
         shutdown();
     }
 
+    // ----- movement (accelerometer) for the cue pauses -----
+    private SensorManager sensors;
+    private final float[] grav = new float[3];
+    private boolean gravReady;
+    private float moveThresh = 0.8f; // m/s^2 of change after removing gravity
+    private final SensorEventListener motion = new SensorEventListener() {
+        @Override public void onSensorChanged(SensorEvent e) {
+            if (!gravReady) { System.arraycopy(e.values, 0, grav, 0, 3); gravReady = true; return; }
+            float sum = 0;
+            for (int i = 0; i < 3; i++) { grav[i] = 0.9f * grav[i] + 0.1f * e.values[i]; float d = e.values[i] - grav[i]; sum += d * d; }
+            if (Math.sqrt(sum) > moveThresh) noteMovement();
+        }
+        @Override public void onAccuracyChanged(Sensor s, int accuracy) { }
+    };
+
+    private void startMotion() {
+        if (sensors != null) return;
+        try {
+            sensors = (SensorManager) getSystemService(SENSOR_SERVICE);
+            Sensor acc = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            if (acc == null) { sensors = null; return; }
+            JSONObject c = cfg;
+            if (c != null) moveThresh = (float) c.optDouble("moveThresh", 0.8);
+            gravReady = false;
+            sensors.registerListener(motion, acc, SensorManager.SENSOR_DELAY_NORMAL);
+        } catch (Exception e) { sensors = null; }
+    }
+
+    private void stopMotion() {
+        if (sensors == null) return;
+        try { sensors.unregisterListener(motion); } catch (Exception ignored) { }
+        sensors = null;
+    }
+
     private void shutdown() {
+        stopMotion();
         releaseWakeLock();
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
@@ -439,13 +559,15 @@ public class SleepService extends Service {
         boolean nap = cfg != null && "nap".equals(cfg.optString("session", "night"));
         String title, text;
         if (!running) { title = "Slowwave"; text = "Stopping"; }
+        else if (ringing && isLucidNight()) { title = "Lucid break"; text = "Open Slowwave for the red break"; }
         else if (ringing) { title = "Wake up"; text = "Alarm " + tf.format(new Date(wakeWall)) + " · tap Stop"; }
         else {
-            title = nap ? "Slowwave nap" : "Slowwave night";
+            boolean cueS = isCueSession();
+            title = nap ? "Slowwave nap" : cueS ? "Slowwave lucid" : "Slowwave night";
             text = burstEndWall > burstStartWall
-                    ? "Soft bursts " + tf.format(new Date(burstStartWall)) + " to " + tf.format(new Date(burstEndWall))
-                    : "No bursts";
-            if (wakeWall > 0) text += " · alarm " + tf.format(new Date(wakeWall));
+                    ? (cueS ? "Lucid cues " : "Soft bursts ") + tf.format(new Date(burstStartWall)) + " to " + tf.format(new Date(burstEndWall))
+                    : cueS ? "No cues" : "No bursts";
+            if (wakeWall > 0) text += (isLucidNight() ? " · lucid break " : " · alarm ") + tf.format(new Date(wakeWall));
         }
         Notification.Builder b = new Notification.Builder(this, ringing ? CHANNEL_ALARM : CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_wave)
@@ -470,6 +592,22 @@ public class SleepService extends Service {
     public void onDestroy() {
         releaseWakeLock();
         super.onDestroy();
+    }
+
+    /** Cue test and pre-sleep training: one cue at the given volume, right now. */
+    static void playCue(int vol) {
+        new Thread(() -> {
+            float[] cue = Engine.renderCue();
+            float g = Engine.cueGain(vol);
+            int R = Engine.RATE, lead = R / 10, total = lead + cue.length + R / 10;
+            short[] pcm = new short[total];
+            for (int i = 0; i < cue.length; i++) pcm[lead + i] = Engine.toPcm(cue[i] * g);
+            AudioTrack t = makeTrack(false, total * 2, AudioTrack.MODE_STATIC);
+            t.write(pcm, 0, total);
+            t.play();
+            try { Thread.sleep(total * 1000L / R + 300); } catch (InterruptedException ignored) { }
+            t.release();
+        }, "slowwave-cue").start();
     }
 
     /** Test button: one group of bursts at the chosen volume, right now. */

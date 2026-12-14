@@ -78,6 +78,29 @@ final class Engine {
         return out;
     }
 
+    /**
+     * Lucid cue: three rising pure tones, 400, 600 and 800 Hz, 200 ms each with 25 ms gaps and 10 ms ramps
+     * (650 ms in all). Same idea as the smartphone TLR protocol in Konkoly et al. 2024. Peak 1.
+     */
+    static float[] renderCue() {
+        double[] freqs = {400, 600, 800};
+        int tone = RATE / 5, gap = RATE * 25 / 1000, ramp = RATE / 100;
+        float[] out = new float[3 * tone + 2 * gap];
+        for (int k = 0; k < freqs.length; k++) {
+            int at = k * (tone + gap);
+            for (int i = 0; i < tone; i++) {
+                double env = 1;
+                if (i < ramp) env = 0.5 - 0.5 * Math.cos(Math.PI * i / ramp);
+                else if (i >= tone - ramp) env = 0.5 - 0.5 * Math.cos(Math.PI * (tone - 1 - i) / ramp);
+                out[at + i] = (float) (env * Math.sin(2 * Math.PI * freqs[k] * i / RATE));
+            }
+        }
+        return out;
+    }
+
+    /** Cue slider 1..100 on the same scale as the bursts. */
+    static float cueGain(int v) { return burstGain(Math.max(1, Math.min(100, v))); }
+
     static short toPcm(float v) {
         if (v > 1f) v = 1f; else if (v < -1f) v = -1f;
         return (short) Math.round(v * 32767f);
