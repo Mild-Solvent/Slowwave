@@ -11,6 +11,7 @@ const srv = http.createServer((q, r) => {
 }).listen(0);
 let fails = 0;
 const setSlider = (p, id, v) => p.evaluate(([id, v]) => { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, [id, v]);
+const tab = (p, t) => p.click(`#navbar button[data-tab=${t}]`);
 const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name + (extra ? '  ' + extra : '')); if (!ok) fails++; };
 
 (async () => {
@@ -25,7 +26,9 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   const sw = await p.evaluate(() => document.documentElement.scrollWidth);
   check('page width <= 390', sw <= 390, String(sw));
   check('web engine in browser', await p.evaluate(() => Engine.kind === 'web'));
+  await tab(p, 'settings');
   check('keep-screen row visible on web', await p.isVisible('#screen-row'));
+  await tab(p, 'tonight');
   await p.screenshot({ path: out + '/setup.png', fullPage: true });
 
   // burst render: 50 ms, peak 1, ramps
@@ -41,7 +44,7 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   // settings persist
   await setSlider(p, 'delay', 45);
   await p.click('.chips[data-key=pattern] button[data-v="pairs"]');
-  await p.click('#sw-lull');
+  await tab(p, 'settings'); await p.click('#sw-lull');
   check('lull volume appears', await p.isVisible('#lull-vol-field'));
   await p.reload(); await p.waitForTimeout(300);
   const cfg = await p.evaluate(() => JSON.parse(localStorage.getItem('sw.cfg')));
@@ -59,13 +62,13 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   check('test animates pips', (await p.$$('.pip')).length >= 1);
 
   // sheets + back
-  await p.click('#btn-about');
+  await tab(p, 'settings'); await p.click('#btn-about');
   check('about sheet opens', await p.isVisible('#sheet-about'));
   const backed = await p.evaluate(() => window.onBack() === true);
   check('back closes sheet', backed && !(await p.isVisible('#sheet-about')));
   await p.click('#btn-about'); await p.waitForTimeout(300);
   await p.screenshot({ path: out + '/about.png' });
-  await p.click('#sheet-about [data-close]');
+  await p.click('#sheet-about [data-close]'); await tab(p, 'tonight');
 
   // start night
   await p.click('#btn-start'); await p.waitForTimeout(1300);
@@ -94,7 +97,7 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   check('morning card hidden after save', !(await p.isVisible('#morning')));
 
   // a night whose window has passed ends by itself
-  if (await p.evaluate(() => __sw.cfg.blind)) await p.click('#sw-blind');
+  if (await p.evaluate(() => __sw.cfg.blind)) { await tab(p, 'settings'); await p.click('#sw-blind'); await tab(p, 'tonight'); }
   await p.click('#btn-start'); await p.waitForTimeout(500);
   await p.evaluate(() => {
     const k = 'sw.webSession', s = JSON.parse(localStorage.getItem(k));
@@ -114,7 +117,7 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   await p.click('#morning-skip');
 
   // blind mode
-  if (!(await p.evaluate(() => JSON.parse(localStorage.getItem('sw.cfg')).blind))) await p.click('#sw-blind');
+  if (!(await p.evaluate(() => JSON.parse(localStorage.getItem('sw.cfg')).blind))) { await tab(p, 'settings'); await p.click('#sw-blind'); await tab(p, 'tonight'); }
   await p.click('#btn-start'); await p.waitForTimeout(1200);
   await p.evaluate(() => Engine.stop());
   await p.evaluate(() => location.reload()); await p.waitForTimeout(500);
@@ -128,7 +131,7 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   const ch = await p.evaluate(() => { const d = SW.renderChime(44100); let pk = 0; d.forEach(x => { pk = Math.max(pk, Math.abs(x)); }); return { n: d.length, pk, last: Math.abs(d[d.length - 1]) }; });
   check('alarm chime 2.8 s, peak 1, ends at 0', ch.n === Math.round(44100 * 2.8) && Math.abs(ch.pk - 1) < 0.01 && ch.last < 1e-3, JSON.stringify(ch));
   check('alarm gets louder: -32 to -10 dBFS', await p.evaluate(() => Math.abs(20 * Math.log10(SW.alarmGain(0)) + 32) < 0.1 && Math.abs(20 * Math.log10(SW.alarmGain(120000)) + 10) < 0.1));
-  await p.click('#sheet-log [data-close]');
+  await tab(p, 'settings');
 
   // night alarm
   if (await p.evaluate(() => JSON.parse(localStorage.getItem('sw.cfg')).blind)) await p.click('#sw-blind');
@@ -140,13 +143,15 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   const ap = await p.evaluate(() => SW.makePlan(__sw.runCfg(), Date.now()));
   check('night alarm at the chosen time', ap.wakeAt && Math.abs(ap.wakeAt - Date.now() - 2 * 3600e3) < 61000, String(ap.wakeAt - Date.now()));
   check('bursts end 10 min before the alarm', ap.burstEnd <= ap.wakeAt - 10 * 60000, String((ap.wakeAt - ap.burstEnd) / 60000));
+  await tab(p, 'tonight');
   check('timeline shows the alarm', /alarm/.test(await p.textContent('#times')) && await p.isVisible('#seg-wake'), await p.textContent('#times'));
+  check('hero shows the wake-up time', (await p.textContent('#hero-label')) === 'Wake-up');
   await p.screenshot({ path: out + '/night-alarm.png', fullPage: true });
-  await p.click('#sw-alarm');
+  await tab(p, 'settings'); await p.click('#sw-alarm'); await tab(p, 'tonight');
 
   // nap mode
   await p.click('.modes button[data-v="nap"]');
-  check('nap mode: nap length shows, night fields hide', await p.isVisible('#naplen') && !(await p.isVisible('#window')) && !(await p.isVisible('#sw-blind')) && !(await p.isVisible('#sw-alarm')));
+  check('nap mode: hero shows the nap alarm, lucid card hides', (await p.textContent('#hero-label')) === 'Nap alarm' && !(await p.isVisible('#lucid-card')));
   check('nap mode: start says Start nap', (await p.textContent('#btn-start')) === 'Start nap');
   await setSlider(p, 'napdelay', 7); await setSlider(p, 'naplen', 45);
   check('nap sliders labelled', (await p.textContent('[data-val=napMin]')) === '45 min' && (await p.textContent('[data-val=napDelayMin]')) === '7 min');

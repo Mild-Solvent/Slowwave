@@ -55,6 +55,20 @@ final class Bridge {
     @JavascriptInterface
     public void cueWokeMe() { SleepService.cueWokeMe(); }
 
+    /** "I'm up for the day" during the lucid break: tell Dreamin Time the break is over. */
+    @JavascriptInterface
+    public void endLucidBreak() { SleepService.tellDreamin(act, 0); }
+
+    /** Lowest screen brightness for the red break and the cue training (back to normal when off). */
+    @JavascriptInterface
+    public void dim(boolean on) {
+        act.runOnUiThread(() -> {
+            WindowManager.LayoutParams lp = act.getWindow().getAttributes();
+            lp.screenBrightness = on ? 0.02f : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+            act.getWindow().setAttributes(lp);
+        });
+    }
+
     @JavascriptInterface
     public String peekLastSession() { return SleepService.prefs(act).getString("last", ""); }
 

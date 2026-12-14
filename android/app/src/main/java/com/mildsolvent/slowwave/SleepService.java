@@ -96,6 +96,7 @@ public class SleepService extends Service {
                     // wake back to bed: wbtbMin after falling asleep, never under 5 h
                     double after = Math.max(300, c.optDouble("wbtbMin", 345));
                     wake = startWall + Math.round((c.optDouble("delayMin", 30) + after) * 60_000L);
+                    if (BuildConfig.DEBUG && c.has("testWakeSec")) wake = startWall + Math.round(c.optDouble("testWakeSec") * 1000); // emulator test only
                     bEnd = Math.min(bEnd, wake - 10 * 60_000L);
                 } else if (c.optBoolean("alarmOn", false)) {
                     wake = nextClock(startWall, c.optString("alarmTime", "09:30"));
