@@ -412,6 +412,17 @@
     if (!last || last.endedBy !== 'woke' || !watch.running || !watch.session) return;
     if (last.cfg.session === 'cue' || (!last.plan.lucid && Math.abs(watch.firstStart - last.start) < 120000)) stopWatch(last.end);
   }
+  // How long the night lasted, from the stopwatch it started (Start night → Wake up). Saving the morning
+  // card counts as waking up if Wake up wasn't pressed yet. Without a matching stopwatch: start → the
+  // moment the session was stopped by hand or by the alarm (an automatic end isn't a wake-up time).
+  function sleptFor(start, last) {
+    if (watch.session && watch.firstStart && Math.abs(watch.firstStart - start) < 120000) {
+      if (watch.running) stopWatch(Date.now());
+      if (watch.wokeAt) return { slept: watch.wokeAt - watch.firstStart, wokeAt: watch.wokeAt, from: 'watch' };
+    }
+    if (last && (last.endedBy === 'woke' || last.endedBy === 'stopped')) return { slept: last.end - start, wokeAt: last.end, from: 'session' };
+    return { slept: null, wokeAt: null, from: null };
+  }
   function bindWatch() {
     $('watch-go').addEventListener('click', () => {
       const now = Date.now();
@@ -693,7 +704,8 @@
       const first = last.cfg.session === 'cue' && chain && chain.last ? chain.last : null;
       const lucid = isLucidChain(last);
       const log = getLog();
-      log.unshift({ start: first ? first.start : last.start, end: last.end, endedBy: last.endedBy, rating: rated ? rating : null,
+      const startAt = first ? first.start : last.start, sl = sleptFor(startAt, last);
+      log.unshift({ start: startAt, slept: sl.slept, wokeAt: sl.wokeAt, end: last.end, endedBy: last.endedBy, rating: rated ? rating : null,
         note: rated ? $('morning-note').value.trim() : '', blind: !!(first || last).cfg.blind, sham: !!(first || last).sham,
         blocks: (first ? first.blocks : last.blocks) || 0, volume: last.cfg.volume, pattern: last.cfg.pattern, paused: last.audioPaused || null, nap: isNap(last.cfg),
         lucidPractice: lucid, lucid: rated ? lucidAns : null, dreams: rated ? dreams : null, tags: rated ? tags.slice() : [],
@@ -704,7 +716,7 @@
       if (!lucid && last.cfg.blind) toast(last.sham ? 'Reveal: last night was the silent (fake) one.' : 'Reveal: last night had real bursts.', 4500);
       else if (newCheats().length) toast('Saved. You found a hidden trick: see the Lucid tab.', 4000);
       else if (rated && lucidAns === 'yes') toast('Lucid! Saved to your journal.', 3500);
-      else if (rated) toast('Saved');
+      else if (rated) toast(sl.slept ? `Saved · ${fmtDur(sl.slept)} of sleep` : 'Saved');
       renderLucidCard();
     };
     $('morning-save').addEventListener('click', () => finish(true));
@@ -721,25 +733,34 @@
       ? `Average sleep rating: real nights ${avg(real)} (${real.length}), silent nights ${avg(fake)} (${fake.length}). Needs many nights before it means anything.`
       : real.length ? `Average sleep rating with bursts: ${avg(real)} over ${real.length} ${real.length === 1 ? 'night' : 'nights'}.` : 'No rated nights with bursts yet.';
   }
+  // sleep length of a journal entry; old entries only have it when the night was stopped by hand or alarm
+  const sleptOf = n => n.slept != null ? n.slept : (n.endedBy === 'woke' || n.endedBy === 'stopped') && n.end > n.start ? n.end - n.start : null;
+  function sleepTimeSummary(log) {
+    const a = log.filter(n => !n.nap).map(sleptOf).filter(x => x && x > 30 * 60000).slice(0, 14);
+    return a.length ? `Average sleep ${fmtDur(a.reduce((s, x) => s + x, 0) / a.length)} (last ${a.length} ${a.length === 1 ? 'night' : 'nights'}). ` : '';
+  }
   function renderLog() {
     const log = getLog();
     const list = $('log-list'); list.innerHTML = '';
     if (!log.length) { $('log-summary').textContent = 'Nothing yet. After a night, the morning card on Tonight saves it here.'; return; }
     const lucid = log.filter(n => n.lucid === 'yes').length;
-    $('log-summary').textContent = `${log.length} ${log.length === 1 ? 'entry' : 'entries'}${lucid ? ` · ${lucid} lucid` : ''}. ${sleepSummary(log)}`;
+    $('log-summary').textContent = `${log.length} ${log.length === 1 ? 'entry' : 'entries'}${lucid ? ` · ${lucid} lucid` : ''}. ${sleepTimeSummary(log)}${sleepSummary(log)}`;
     log.forEach(n => {
       const li = document.createElement('li');
       const d = new Date(n.start).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
       const kind = n.lucidPractice ? (n.lucid === 'yes' ? 'lucid' : n.lucid === 'unsure' ? 'lucid practice · not sure' : 'lucid practice')
         : (n.nap ? 'nap · ' : '') + (n.blind ? (n.sham ? 'blind · silent' : 'blind · real') : (n.blocks ? `${n.blocks} groups` : 'no bursts'));
       const extra = [n.dreams != null ? `${n.dreams === 3 ? '3+' : n.dreams} dreams` : '', (n.tags || []).join(', '), n.lucidPractice ? '' : `vol ${n.volume} · ${n.pattern}`].filter(Boolean).join(' · ');
-      li.innerHTML = '<span class="d"></span><span class="r"></span><span class="m"></span><span class="t"></span>';
+      li.innerHTML = '<span class="d"></span><span class="r"></span><span class="slept"></span><span class="m"></span><span class="t"></span>';
       li.children[0].textContent = d;
       li.children[1].textContent = n.rating ? `${n.rating}/5` : '–';
-      li.children[2].textContent = kind + (extra ? ' · ' + extra : '');
-      li.children[2].classList.toggle('lucid-badge', n.lucid === 'yes');
-      li.children[3].textContent = n.note || '';
-      if (!n.note) li.children[3].remove();
+      const sl = sleptOf(n), wake = n.wokeAt || (sl ? n.start + sl : null);
+      li.children[2].textContent = sl ? `${fmtDur(sl)} ${n.nap ? 'nap' : 'sleep'} · ${fmtClock(n.start)} → ${fmtClock(wake)}` : `${fmtClock(n.start)} → no wake-up time`;
+      li.children[2].classList.toggle('none', !sl);
+      li.children[3].textContent = kind + (extra ? ' · ' + extra : '');
+      li.children[3].classList.toggle('lucid-badge', n.lucid === 'yes');
+      li.children[4].textContent = n.note || '';
+      if (!n.note) li.children[4].remove();
       list.appendChild(li);
     });
   }
@@ -765,13 +786,75 @@
     $('st-sleep').textContent = sleepSummary(log);
   }
 
+  /* ---------- in-app update (Android: from the devbox app store; the web app reloads itself) ---------- */
+  const N = window.SlowwaveNative;
+  const canUpdate = !!(N && N.updateCheck);
+  let upd = { info: null, state: 'idle', manual: false };
+  const UPD_EVERY = 6 * 3600e3;
+  function checkUpdate(manual) {
+    if (!canUpdate) {
+      if (manual) { $('upd-sub').textContent = 'The web app loads the newest version by itself. Reloading…'; setTimeout(() => location.reload(), 800); }
+      return;
+    }
+    if (upd.state === 'downloading' || upd.state === 'installing') return;
+    upd.manual = !!manual; upd.state = 'checking';
+    save('sw.updChecked', Date.now());
+    $('upd-sub').textContent = 'Checking the app store…';
+    N.updateCheck(load('sw.updateFeed', '') || '');
+  }
+  function renderUpdate() {
+    const i = upd.info, ready = canUpdate && N.updateReadyVersion && N.updateReadyVersion();
+    const avail = !!(i && i.ok && i.available);
+    $('update-card').classList.toggle('hidden', !(avail || ready || upd.state === 'downloading' || upd.state === 'installing'));
+    $('update-title').textContent = `Slowwave ${(i && i.version) || ready || ''} is ready`;
+    const sub = { downloading: 'Downloading…', ready: 'Downloaded. Tap Install, then Update on Android\'s screen.', installing: 'Installing… Android asks once.',
+      'needs-permission': 'Allow Slowwave to install updates, then come back here.', confirming: 'Tap Update on Android\'s screen.', cancelled: 'Cancelled. Tap Update to try again.' }[upd.state];
+    $('update-sub').textContent = sub || (i && i.whatsNew) || 'Your nights and settings stay.';
+    $('update-go').textContent = ready && upd.state !== 'downloading' ? 'Install' : 'Update';
+    $('update-go').disabled = upd.state === 'downloading' || upd.state === 'installing';
+    $('update-bar').classList.toggle('hidden', upd.state !== 'downloading');
+    $('upd-status').textContent = `Slowwave ${Engine.version ? Engine.version() : 'web'}`;
+    if (upd.state !== 'checking') $('upd-sub').textContent = !canUpdate ? 'The web app always loads the newest version.'
+      : upd.state === 'failed' ? `Update failed: ${upd.error || 'unknown error'}`
+      : avail ? `Version ${i.version} is available.` : ready ? `Version ${ready} is downloaded.`
+      : i && i.ok ? 'Up to date.' : i && !i.ok ? `Couldn't reach the app store (${i.error}).` : 'Updates come from your devbox app store.';
+  }
+  window.__swUpdate = function (e) {
+    if (e.state === 'checked') {
+      upd.info = e; upd.state = 'idle';
+      if (upd.manual && e.ok && !e.available) toast('Slowwave is up to date');
+      if (upd.manual && !e.ok) toast(`Couldn't reach the app store`, 3500);
+    } else if (e.state === 'downloading') {
+      upd.state = 'downloading'; $('update-fill').style.width = (e.total > 0 ? e.done / e.total * 100 : 50) + '%';
+    } else if (e.state === 'ready') {
+      upd.state = 'installing'; N.updateInstall();
+    } else if (e.state === 'failed') {
+      upd.state = 'failed'; upd.error = e.message; toast(`Update failed: ${e.message || 'unknown error'}`, 4500);
+    } else upd.state = e.state; // needs-permission, installing, confirming, cancelled, installed
+    renderUpdate();
+  };
+  function bindUpdate() {
+    $('upd-check').addEventListener('click', () => checkUpdate(true));
+    $('update-go').addEventListener('click', () => {
+      if (N.updateReadyVersion && N.updateReadyVersion()) { upd.state = 'installing'; N.updateInstall(); renderUpdate(); return; }
+      const i = upd.info; if (!i || !i.url) { checkUpdate(true); return; }
+      upd.state = 'downloading'; $('update-fill').style.width = '0%'; renderUpdate();
+      N.updateDownload(i.url, i.sha256 || '');
+    });
+    renderUpdate();
+    if (canUpdate) {
+      checkUpdate(false);
+      setInterval(() => { if (Date.now() - load('sw.updChecked', 0) >= UPD_EVERY) checkUpdate(false); }, 10 * 60e3);
+    }
+  }
+
   /* ---------- boot ---------- */
   if (isWeb) {
     $('screen-row').classList.remove('hidden');
     if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   }
   $('version').textContent = 'Slowwave ' + (Engine.version ? Engine.version() : 'web');
-  bindSetup(); bindSigns(); bindHold(); bindBreak(); bindTraining(); bindMorning(); bindWatch(); bindLucid();
+  bindSetup(); bindSigns(); bindHold(); bindBreak(); bindTraining(); bindMorning(); bindWatch(); bindLucid(); bindUpdate();
   const s0 = Engine.status();
   const live = s => s && s.state && s.state !== 'idle';
   if (live(s0)) showNight();
@@ -781,6 +864,9 @@
     if (['break', 'train', 'read'].some(id => !$(id).classList.contains('hidden'))) return;
     const s = Engine.status();
     renderWatch();
+    if (canUpdate && upd.state === 'needs-permission' && N.updateCanInstall()) { upd.state = 'installing'; renderUpdate(); N.updateInstall(); }
+    else if (canUpdate && Date.now() - load('sw.updChecked', 0) >= UPD_EVERY) checkUpdate(false);
+    else renderUpdate();
     if (live(s)) showNight(); else if (!enterBreakIfDue()) renderMorning();
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
