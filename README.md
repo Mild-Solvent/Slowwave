@@ -33,6 +33,17 @@ and only reveals which after you rate the morning, so a placebo effect can't foo
   plays on the alarm stream (alarm volume, not media volume) and shows over the lock screen. On
   iPad it's scheduled on the Web Audio clock, so keep the screen on.
 
+## In-app updates (0.4.2)
+
+The Android app checks father's devbox app store (`https://devbox.tail20cc8f.ts.net/apps/api/apps`,
+the project whose `meta.package` is `com.mildsolvent.slowwave`) on start and every 6 hours. A newer
+`meta.versionCode` shows an Update card on Tonight; one tap downloads the `-android.apk` into the
+app's private cache, checks the feed's sha256, and hands it to Android's installer (one confirm).
+Settings > Updates has a Check button. So every release must bump versionCode and update
+`meta.json` (version, versionCode, sha256) in `~/downloadables/mental/`, or phones won't see it.
+For tests, `localStorage['sw.updateFeed']` points the app at another feed (debug builds allow http).
+The iPad web app needs none of this: it loads the newest files from the store itself.
+
 ## Layout
 
 ```

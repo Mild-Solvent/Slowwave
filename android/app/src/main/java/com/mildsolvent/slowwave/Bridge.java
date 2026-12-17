@@ -9,11 +9,66 @@ import android.webkit.JavascriptInterface;
 
 import org.json.JSONObject;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 /** window.SlowwaveNative: the web UI's handle on the native night engine. */
 final class Bridge {
     private final MainActivity act;
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
 
-    Bridge(MainActivity act) { this.act = act; }
+    Bridge(MainActivity act) {
+        this.act = act;
+        InstallReceiver.listener = (state, message) -> updateEvent(state, 0, 0, message);
+    }
+
+    // ---- in-app updates (see Updater): results arrive at window.__swUpdate(json) ----
+    private void js(String code) {
+        act.runOnUiThread(() -> { if (act.web != null) act.web.evaluateJavascript(code, null); });
+    }
+
+    private void updateEvent(String state, long done, long total, String message) {
+        try {
+            JSONObject o = new JSONObject().put("state", state).put("done", done).put("total", total);
+            if (message != null) o.put("message", message);
+            js("window.__swUpdate && window.__swUpdate(" + o + ")");
+        } catch (Exception ignored) { }
+    }
+
+    /** Asks the devbox app store for a newer Slowwave (feedUrl empty = the real store). */
+    @JavascriptInterface
+    public void updateCheck(String feedUrl) {
+        io.execute(() -> {
+            JSONObject r = Updater.check(act, feedUrl);
+            try { r.put("state", "checked"); } catch (Exception ignored) { }
+            js("window.__swUpdate && window.__swUpdate(" + r + ")");
+        });
+    }
+
+    @JavascriptInterface
+    public void updateDownload(String url, String sha256) {
+        if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) { updateEvent("failed", 0, 0, "bad update link"); return; }
+        io.execute(() -> Updater.download(act, url, sha256, this::updateEvent));
+    }
+
+    @JavascriptInterface
+    public void updateInstall() {
+        act.runOnUiThread(() -> {
+            if (!Updater.canInstall(act)) {
+                updateEvent("needs-permission", 0, 0, null);
+                try { Updater.openInstallPermission(act); } catch (Exception e) { updateEvent("failed", 0, 0, e.getMessage()); }
+                return;
+            }
+            try { Updater.install(act); updateEvent("installing", 0, 0, null); }
+            catch (Exception e) { Updater.cleanup(act); updateEvent("failed", 0, 0, e.getMessage()); }
+        });
+    }
+
+    @JavascriptInterface
+    public String updateReadyVersion() { return Updater.readyVersion(act); }
+
+    @JavascriptInterface
+    public boolean updateCanInstall() { return Updater.canInstall(act); }
 
     @JavascriptInterface
     public String start(String cfgJson) {

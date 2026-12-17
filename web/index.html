@@ -31,6 +31,14 @@
       </header>
       <h1 class="large-title" id="plan-title">Tonight</h1>
 
+      <section class="card update-card hidden" id="update-card">
+        <div class="update-row">
+          <span class="grow"><span class="row-title" id="update-title">Slowwave update</span><span class="row-sub" id="update-sub"></span></span>
+          <button class="btn filled" id="update-go">Update</button>
+        </div>
+        <div class="update-bar hidden" id="update-bar"><div id="update-fill"></div></div>
+      </section>
+
       <section id="morning" class="card morning hidden">
         <h2 class="card-title serif" id="morning-title">Last night</h2>
         <p id="morning-summary" class="muted"></p>
@@ -298,6 +306,13 @@
       <h3 class="group">About</h3>
       <section class="card list">
         <button class="row" id="btn-about"><span class="grow"><span class="row-title">How it works</span><span class="row-sub">The science behind the bursts and the lucid break</span></span><span class="chev" aria-hidden="true">›</span></button>
+      </section>
+      <h3 class="group">Updates</h3>
+      <section class="card list">
+        <div class="row">
+          <span class="grow"><span class="row-title" id="upd-status">Slowwave</span><span class="row-sub" id="upd-sub">Updates come from your devbox app store.</span></span>
+          <button class="btn tonal" id="upd-check">Check</button>
+        </div>
       </section>
       <p class="foot" id="version"></p>
     </section>

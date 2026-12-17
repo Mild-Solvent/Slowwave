@@ -94,6 +94,7 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   await p.click('#rate button[data-r="4"]'); await p.fill('#morning-note', 'test night'); await p.click('#morning-save');
   const log = await p.evaluate(() => JSON.parse(localStorage.getItem('sw.log')));
   check('rating saved to log', log.length === 1 && log[0].rating === 4 && log[0].note === 'test night');
+  check('journal entry has the sleep time from the stopwatch', log[0].slept > 0 && log[0].slept < 60000 && log[0].wokeAt >= log[0].start, JSON.stringify({ slept: log[0].slept }));
   check('morning card hidden after save', !(await p.isVisible('#morning')));
 
   // a night whose window has passed ends by itself
@@ -203,6 +204,25 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   await p.click('#watch-reset');
   check('reset clears it', (await p.textContent('#watch-time')) === '0:00:00' && (await p.textContent('#watch-go')) === 'Start');
   check('page width <= 390 with stopwatch', await p.evaluate(() => document.documentElement.scrollWidth <= 390));
+
+  // journal: sleep length (stopwatch Start night -> Wake up), old entries without it, average
+  await p.evaluate(() => {
+    const now = Date.now(), H = 3600e3, log = JSON.parse(localStorage.getItem('sw.log'));
+    log.unshift({ start: now - 30 * H, end: now - 22 * H, endedBy: 'done', rating: 3, note: 'old entry, no wake time', blocks: 10, volume: 35, pattern: 'rhythm' });
+    log.unshift({ start: now - 8 * H, slept: 7.5 * H, wokeAt: now - 0.5 * H, end: now - 4 * H, endedBy: 'done', rating: 5, note: 'diving dream', blocks: 1182, volume: 74, pattern: 'rhythm' });
+    localStorage.setItem('sw.log', JSON.stringify(log));
+  });
+  await p.evaluate(() => __sw.showTab('journal')); await p.waitForTimeout(300);
+  const first = await p.textContent('#log-list li:first-child .slept');
+  check('journal shows sleep length and times', /^7h 30m sleep · .+ → .+/.test(first), first);
+  check('journal summary has average sleep', /Average sleep \dh \d\dm/.test(await p.textContent('#log-summary')), await p.textContent('#log-summary'));
+  check('old entry without a wake time says so', await p.evaluate(() => [...document.querySelectorAll('#log-list .slept.none')].some(e => /no wake-up time/.test(e.textContent))));
+  await p.screenshot({ path: out + '/journal.png' });
+  // update row on the web: no native updater, says the web app updates itself
+  await p.evaluate(() => __sw.showTab('settings')); await p.waitForTimeout(200);
+  check('settings has the updates row', /newest version/.test(await p.textContent('#upd-sub')), await p.textContent('#upd-sub'));
+  check('no update banner on the web', !(await p.isVisible('#update-card')));
+  await p.evaluate(() => __sw.showTab('tonight'));
 
   check('no JS errors overall', errs.length === 0, errs.join(' | '));
   await b.close(); srv.close();

@@ -12,7 +12,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 
 public class MainActivity extends Activity {
-    private WebView web;
+    WebView web;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
@@ -32,6 +32,8 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(this), "SlowwaveNative");
         setContentView(web);
         web.loadUrl("file:///android_asset/www/index.html");
+        Updater.cleanupStale(this);                       // the update file goes once the new version runs
+        try { getSystemService(android.app.NotificationManager.class).cancel(UpdatedReceiver.NOTIFY_ID); } catch (Exception ignored) { }
     }
 
     /** While the alarm rings, show over the lock screen and turn the screen on (full-screen alarm notification). */
