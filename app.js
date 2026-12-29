@@ -672,9 +672,14 @@
     if (mins < 1 && !first) txt = 'Very short session.';
     $('morning-summary').textContent = txt;
     $('lucid-q-field').classList.toggle('hidden', !lucid);
-    rating = 0; lucidAns = null; dreams = null; tags = [];
-    $('morning-save').disabled = true; $('morning-note').value = '';
-    ['rate', 'lucid-q', 'dreams-q'].forEach(id => $(id).querySelectorAll('button').forEach(b => b.classList.remove('on')));
+    // bring back what was already typed or picked for this night (screen off, app closed, reopened)
+    const d = load('sw.morningDraft', null), mine = d && d.key === last.start ? d : null;
+    if (!mine) save('sw.morningDraft', null);
+    rating = mine ? mine.rating || 0 : 0; lucidAns = mine ? mine.lucidAns || null : null;
+    dreams = mine && mine.dreams != null ? mine.dreams : null; tags = mine && Array.isArray(mine.tags) ? mine.tags.slice() : [];
+    $('morning-save').disabled = !rating; $('morning-note').value = mine ? mine.note || '' : '';
+    const on = (id, attr, v) => $(id).querySelectorAll('button').forEach(b => b.classList.toggle('on', v != null && b.dataset[attr] === String(v)));
+    on('rate', 'r', rating || null); on('lucid-q', 'v', lucidAns); on('dreams-q', 'v', dreams);
     renderTags();
     card.classList.remove('hidden');
   }
@@ -684,12 +689,20 @@
     if (!all.length) { const p = document.createElement('span'); p.className = 'hint'; p.textContent = 'Add dream signs in the Lucid tab, then tag them here.'; box.appendChild(p); return; }
     all.forEach(s => { const b = document.createElement('button'); b.textContent = s; b.dataset.v = s; b.classList.toggle('on', tags.indexOf(s) >= 0); box.appendChild(b); });
   }
+  // the morning card is kept as a draft while you fill it in, so nothing is lost if the screen
+  // turns off or the app is closed before Save
+  function saveDraft() {
+    const last = peekLast(); if (!last) return;
+    save('sw.morningDraft', { key: last.start, note: $('morning-note').value, rating, lucidAns, dreams, tags: tags.slice() });
+  }
   function bindMorning() {
     const pick = (id, set) => $(id).addEventListener('click', e => {
       const b = e.target.closest('button'); if (!b) return;
       set(b);
       $(id).querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+      saveDraft();
     });
+    $('morning-note').addEventListener('input', saveDraft);
     pick('rate', b => { rating = +b.dataset.r; $('morning-save').disabled = false; });
     pick('lucid-q', b => { lucidAns = b.dataset.v; });
     pick('dreams-q', b => { dreams = +b.dataset.v; });
@@ -697,6 +710,7 @@
       const b = e.target.closest('button'); if (!b) return;
       const i = tags.indexOf(b.dataset.v); if (i >= 0) tags.splice(i, 1); else tags.push(b.dataset.v);
       b.classList.toggle('on', i < 0);
+      saveDraft();
     });
     const finish = rated => {
       const last = takeLast(); if (!last) return;
@@ -711,7 +725,7 @@
         lucidPractice: lucid, lucid: rated ? lucidAns : null, dreams: rated ? dreams : null, tags: rated ? tags.slice() : [],
         sign: lucid ? ((first || last).cfg.sign || '') : '', breakAt: first ? chain.breakAt : null, cues: last.cues || 0, wokeMe: last.wokeMe || 0, moves: last.moves || 0 });
       save('sw.log', log.slice(0, 400));
-      save('sw.chain', null);
+      save('sw.chain', null); save('sw.morningDraft', null);
       $('morning').classList.add('hidden');
       if (!lucid && last.cfg.blind) toast(last.sham ? 'Reveal: last night was the silent (fake) one.' : 'Reveal: last night had real bursts.', 4500);
       else if (newCheats().length) toast('Saved. You found a hidden trick: see the Lucid tab.', 4000);
