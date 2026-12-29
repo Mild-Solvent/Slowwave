@@ -47,7 +47,7 @@ async function waitReady(p) {
   const p = await cdpPage(9222);
   const errs = p.errs;
   check('native engine in APK', await p.evaluate(() => Engine.kind === 'android'));
-  check('version reported', await p.evaluate(() => Engine.version()) === '0.4.2');
+  check('version reported', await p.evaluate(() => Engine.version()) === '0.4.3');
   check('setup screen visible', await p.evaluate(() => !document.getElementById('setup').classList.contains('hidden')));
   check('keep-screen row hidden on Android', await p.evaluate(() => document.getElementById('screen-row').classList.contains('hidden')));
   const w = await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
@@ -92,6 +92,18 @@ async function waitReady(p) {
   await sleep(1500);
   check('morning card visible', await p.evaluate(() => !document.getElementById('morning').classList.contains('hidden')));
   shot('03-morning');
+
+  // the morning card is kept while you type: screen off/on, then the app killed and reopened
+  await p.evaluate(() => { document.querySelector('#rate button[data-r="4"]').click(); const t = document.getElementById('morning-note'); t.value = 'flying over the old school'; t.dispatchEvent(new Event('input', { bubbles: true })); });
+  const noteKept = () => p.evaluate(() => document.getElementById('morning-note').value === 'flying over the old school' && document.querySelector('#rate button[data-r="4"]').classList.contains('on'));
+  adb('shell input keyevent 26'); await sleep(3000); adb('shell input keyevent 26'); await sleep(1000); adb('shell input keyevent 82'); await sleep(2000);
+  check('dream text kept after the screen turns off and on', await noteKept());
+  await sleep(1000);
+  adb('shell am force-stop com.mildsolvent.slowwave'); await sleep(1500);
+  adb('shell am start -n com.mildsolvent.slowwave/.MainActivity'); await sleep(4000);
+  p.close(); adb(`forward tcp:9222 localabstract:webview_devtools_remote_${adb('shell pidof com.mildsolvent.slowwave')}`);
+  Object.assign(p, await cdpPage(9222)); await waitReady(p); await sleep(1000);
+  check('dream text kept after the app is closed and reopened', await noteKept());
 
   // stop mid-night via the hold button
   await p.evaluate(c => Engine.start(Object.assign({}, c, { delayMin: 30, windowMin: 180, lull: false })), cfg);

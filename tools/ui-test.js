@@ -91,9 +91,18 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   check('stopwatch card says when you woke up', /woke up/.test(await p.textContent('#watch-since')), await p.textContent('#watch-since'));
   check('morning card shows after stop', await p.isVisible('#morning'));
   await p.screenshot({ path: out + '/morning.png', fullPage: true });
-  await p.click('#rate button[data-r="4"]'); await p.fill('#morning-note', 'test night'); await p.click('#morning-save');
+  await p.click('#rate button[data-r="4"]'); await p.click('#dreams-q button[data-v="2"]'); await p.fill('#morning-note', 'test night');
+  const draftKept = async () => (await p.inputValue('#morning-note')) === 'test night'
+    && await p.evaluate(() => document.querySelector('#rate button[data-r="4"]').classList.contains('on') && document.querySelector('#dreams-q button[data-v="2"]').classList.contains('on'))
+    && await p.isEnabled('#morning-save');
+  await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await p.waitForTimeout(200);
+  check('morning card keeps the dream text when the screen comes back on', await draftKept(), await p.inputValue('#morning-note'));
+  await p.reload(); await p.waitForTimeout(500);
+  check('morning card keeps the dream text after reopening the app', await p.isVisible('#morning') && await draftKept(), await p.inputValue('#morning-note'));
+  await p.click('#morning-save');
+  check('saving clears the draft', await p.evaluate(() => localStorage.getItem('sw.morningDraft') === null));
   const log = await p.evaluate(() => JSON.parse(localStorage.getItem('sw.log')));
-  check('rating saved to log', log.length === 1 && log[0].rating === 4 && log[0].note === 'test night');
+  check('rating saved to log', log.length === 1 && log[0].rating === 4 && log[0].note === 'test night' && log[0].dreams === 2);
   check('journal entry has the sleep time from the stopwatch', log[0].slept > 0 && log[0].slept < 60000 && log[0].wokeAt >= log[0].start, JSON.stringify({ slept: log[0].slept }));
   check('morning card hidden after save', !(await p.isVisible('#morning')));
 
