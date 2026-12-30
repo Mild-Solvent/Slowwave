@@ -73,6 +73,13 @@ final class Bridge {
     @JavascriptInterface
     public boolean updateCanInstall() { return Updater.canInstall(act); }
 
+    /** Height of the status bar / navigation bar over the page, in CSS px (0 when the page isn't under them). */
+    @JavascriptInterface
+    public float insetTop() { return act.insetTop; }
+
+    @JavascriptInterface
+    public float insetBottom() { return act.insetBottom; }
+
     // ---- backup copies in Documents/Slowwave (see Backup) ----
     private String picked = "";
 

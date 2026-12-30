@@ -130,6 +130,9 @@ async function waitReady(p) {
     const kb = /mInputShown=true/.test(adb('shell dumpsys input_method'));
     adb('shell input text zz'); await sleep(1500);
     const r = await p.evaluate(() => ({ h: innerHeight, bottom: document.getElementById('write').getBoundingClientRect().bottom, typed: document.getElementById('write-text').value.includes('zz'), len: document.getElementById('morning-note').value.length }));
+    const bar = +((adb('shell dumpsys window').match(/statusBars[^\n]*?\[0,0\]\[\d+,(\d+)\]/) || [])[1] || 0);
+    const top = await p.evaluate(() => ({ done: document.getElementById('write-done').getBoundingClientRect().top * devicePixelRatio, inset: SlowwaveNative.insetTop() * devicePixelRatio, var: getComputedStyle(document.documentElement).getPropertyValue('--bar-top') }));
+    check(`Done button is clear of the status bar (${how})`, edge ? top.inset > 20 && top.done >= top.inset - 1 && (!bar || top.inset >= bar - 2) : top.inset === 0 && top.done >= 0, JSON.stringify(top) + ' status bar ' + bar);
     written = await p.evaluate(() => document.getElementById('write-text').value);
     shot(edge ? '03c-write-edge' : '03b-write');
     check(`keyboard opens in full screen (${how})`, kb && r.typed, JSON.stringify(r));

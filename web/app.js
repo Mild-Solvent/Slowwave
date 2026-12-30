@@ -14,7 +14,12 @@
   let backupTimer = null;
   const backupKey = k => /^sw\./.test(k) && ['sw.updChecked', 'sw.updateFeed', 'sw.restored'].indexOf(k) < 0;
   function backupSoon() { if (!backupTimer && window.SlowwaveNative) backupTimer = setTimeout(() => backupWrite(), 2000); }
-  function save(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); if (backupKey(k)) backupSoon(); return true; } catch (e) { return false; } }
+  let restoring = false; // a backup was just put back: nothing from the old page may be saved over it
+  function save(k, v) { if (restoring) return false; try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); if (backupKey(k)) backupSoon(); return true; } catch (e) { return false; } }
+
+  // the status and navigation bars' height, from the Android app
+  window.__swInsets = (top, bottom) => { const st = document.documentElement.style; st.setProperty('--bar-top', top + 'px'); st.setProperty('--bar-bot', bottom + 'px'); };
+  if (window.SlowwaveNative && window.SlowwaveNative.insetTop) window.__swInsets(window.SlowwaveNative.insetTop(), window.SlowwaveNative.insetBottom());
 
   const cfg = Object.assign({}, DEFAULTS, load('sw.cfg', {}));
   const isWeb = Engine.kind === 'web';
@@ -877,10 +882,17 @@
     const last = peekLast(), was = d['sw.morningDraft'], now = load('sw.morningDraft', null);
     if (last && was && was.key === last.start) save('sw.morningDraft', longer(now && now.key === last.start ? now : null, was));
     save('sw.restored', log.length);
-    backupWrite(); location.reload();
+    backupWrite();
+    restoring = true;
+    location.reload(); setInterval(() => location.reload(), 3000); // asked again if the WebView dropped it
+  }
+  // Only once the app is really on screen: a reload asked for while the file picker still covers it gets lost.
+  function takePicked() {
+    if (!canBackup || restoring || document.visibilityState !== 'visible') return;
+    const t = N.backupTakePicked(); if (t) restoreBackup(t);
   }
   window.__swBackup = e => {
-    if (e.state === 'picked') { const t = N.backupTakePicked(); if (t) restoreBackup(t); }
+    if (e.state === 'picked') takePicked();
     else if (e.state === 'failed') toast("Couldn't open that file.", 4000);
     renderBackup();
   };
@@ -890,8 +902,10 @@
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && backupTimer) backupWrite(); });
     const n = load('sw.restored', null);
     if (n != null) { save('sw.restored', null); toast(`Restored. ${n} journal ${n === 1 ? 'entry' : 'entries'}.`, 4000); }
-    const t = N.backupTakePicked(); if (t) restoreBackup(t); // picked while Android had closed the app
-    else backupSoon();
+    document.addEventListener('visibilitychange', takePicked);
+    window.addEventListener('sw-resume', takePicked);
+    takePicked(); // picked while Android had closed the app
+    if (!restoring) backupSoon();
   }
 
   /* ---------- in-app update (Android: from the devbox app store; the web app reloads itself) ---------- */

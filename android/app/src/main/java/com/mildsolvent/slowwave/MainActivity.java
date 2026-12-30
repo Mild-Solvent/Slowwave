@@ -44,6 +44,9 @@ public class MainActivity extends Activity {
         try { getSystemService(android.app.NotificationManager.class).cancel(UpdatedReceiver.NOTIFY_ID); } catch (Exception ignored) { }
     }
 
+    /** System bar heights in CSS px; the page uses them where the WebView reports no safe area itself. */
+    volatile float insetTop, insetBottom;
+
     /**
      * Android 15+ draws the app edge to edge and no longer shrinks it for the keyboard (adjustResize), so pad
      * the page up by the keyboard height. Where the system still resizes, the keyboard inset is already used up.
@@ -54,6 +57,11 @@ public class MainActivity extends Activity {
         root.setOnApplyWindowInsetsListener((v, in) -> {
             int ime = in.getInsets(WindowInsets.Type.ime()).bottom;
             v.setPadding(0, 0, 0, ime);
+            Insets bars = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            float density = getResources().getDisplayMetrics().density;
+            insetTop = bars.top / density;
+            insetBottom = ime > 0 ? 0 : bars.bottom / density;
+            web.evaluateJavascript("window.__swInsets && window.__swInsets(" + insetTop + "," + insetBottom + ")", null);
             if (ime == 0) return in;
             return new WindowInsets.Builder(in).setInsets(WindowInsets.Type.ime(), Insets.NONE)
                 .setInsets(WindowInsets.Type.navigationBars(), Insets.NONE).build();

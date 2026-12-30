@@ -268,6 +268,7 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
       if (!localStorage.getItem('n.init')) { localStorage.setItem('n.init', '1'); Object.keys(start).forEach(k => localStorage.setItem(k, start[k])); }
       let picked = '', saved = 0;
       const ok = () => '{"ok":true}';
+      window.__vis = 'visible'; Object.defineProperty(document, 'visibilityState', { get: () => window.__vis });
       window.__pick = t => { picked = t; window.__swBackup({ state: 'picked' }); };
       window.SlowwaveNative = { start: ok, stop() {}, status: () => '{"state":"idle"}', test: ok, version: () => '0.4.4', keepScreenOn() {}, dim() {}, playCue() {}, cueWokeMe() {}, endLucidBreak() {},
         peekLastSession: () => localStorage.getItem('n.last') || '', takeLastSession: () => { const s = localStorage.getItem('n.last') || ''; localStorage.removeItem('n.last'); return s; },
@@ -275,6 +276,7 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
         updateDownload() { setTimeout(() => window.__swUpdate({ state: 'ready' }), 30); }, updateInstall() { window.__write('INSTALL', ''); }, updateReadyVersion: () => '', updateCanInstall: () => true,
         backupSave(t) { saved = Date.now(); window.__write('daily', t); setTimeout(() => window.__swBackup({ state: 'saved' }), 10); }, backupNow(t, n, tag) { window.__write(tag, t); return ''; },
         backupInfo: () => JSON.stringify({ available: true, where: 'Documents/Slowwave', savedAt: saved, error: '' }), backupPick() {}, backupTakePicked() { const t = picked; picked = ''; return t; },
+        insetTop: () => 30, insetBottom: () => 20,
         backupRestoreLast(t) { localStorage.setItem('n.last', t); return true; } };
     }, start);
     await q.goto(`http://localhost:${srv.address().port}/`); await q.waitForTimeout(500);
@@ -299,10 +301,16 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   const restore = async (q, t) => { await q.evaluate(t => { window.__pick(t); }, t).catch(() => {}); await q.waitForTimeout(900); };
   const q2 = await android({});
   check('fresh install has no morning card', !(await q2.isVisible('#morning')));
-  await restore(q2, phone.files['before-update']);
+  // the file arrives while the picker still covers the app: nothing may happen until the app is on screen
+  await q2.evaluate(t => { window.__vis = 'hidden'; window.__pick(t); }, phone.files['before-update']); await q2.waitForTimeout(400);
+  check('restore waits while the app is covered', await q2.evaluate(() => !localStorage.getItem('sw.log') && !localStorage.getItem('n.last')));
+  await q2.evaluate(() => { window.__vis = 'visible'; document.dispatchEvent(new Event('visibilitychange')); }).catch(() => {}); await q2.waitForTimeout(900);
   check('restore brings back the unfinished morning card', await q2.isVisible('#morning') && (await q2.inputValue('#morning-note')) === 'half a dream, typed just before updating' && await q2.isEnabled('#morning-save'));
   const rs = await q2.evaluate(() => ({ log: JSON.parse(localStorage.getItem('sw.log')), cfg: JSON.parse(localStorage.getItem('sw.cfg')), w: JSON.parse(localStorage.getItem('sw.watch')) }));
   check('restore brings back journal, settings and stopwatch', rs.log.length === 1 && rs.log[0].note === "old dream" && rs.cfg.volume === 61 && rs.w.running && rs.w.firstStart === T);
+  await q2.click('#note-full');
+  const dn = await q2.locator('#write-done').boundingBox();
+  check('Done sits below the status bar', dn.y >= 30, 'top ' + dn.y); await q2.click('#write-done');
   await q2.fill('#morning-note', 'the whole dream'); await q2.click('#morning-save');
   check('the same night can be finished after a restore', await q2.evaluate(T => { const l = JSON.parse(localStorage.getItem('sw.log')); return l.length === 2 && l[0].start === T && l[0].note === 'the whole dream' && l[0].slept > 8 * 3600e3; }, T));
   await restore(q2, phone.files['before-update']);
