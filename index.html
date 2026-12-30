@@ -60,10 +60,10 @@
             <button data-v="0">None</button><button data-v="1">1</button><button data-v="2">2</button><button data-v="3">3+</button>
           </div>
         </div>
-        <label class="field">
-          <span class="q">What did you dream?</span>
-          <textarea id="morning-note" class="note" rows="3" maxlength="2000" placeholder="Where were you, who was there, anything odd…"></textarea>
-        </label>
+        <div class="field">
+          <div class="q-row"><label class="q" for="morning-note">What did you dream?</label><button class="text-btn" id="note-full">Full screen</button></div>
+          <textarea id="morning-note" class="note" rows="3" placeholder="Where were you, who was there, anything odd…"></textarea>
+        </div>
         <div class="field">
           <span class="q">Dream signs in it</span>
           <div class="chips" id="morning-tags"></div>
@@ -307,6 +307,15 @@
       <section class="card list">
         <button class="row" id="btn-about"><span class="grow"><span class="row-title">How it works</span><span class="row-sub">The science behind the bursts and the lucid break</span></span><span class="chev" aria-hidden="true">›</span></button>
       </section>
+      <div class="hidden" id="backup-group">
+        <h3 class="group">Backup</h3>
+        <section class="card list">
+          <div class="row">
+            <span class="grow"><span class="row-title">Backup on this phone</span><span class="row-sub" id="bak-sub"></span></span>
+            <button class="btn tonal" id="bak-restore">Restore</button>
+          </div>
+        </section>
+      </div>
       <h3 class="group">Updates</h3>
       <section class="card list">
         <div class="row">
@@ -378,6 +387,11 @@
   </main>
 
   <!-- ===== before-bed reading ===== -->
+  <main id="write" class="write hidden">
+    <header class="write-top"><span class="write-title">What did you dream?</span><button class="text-btn" id="write-done">Done</button></header>
+    <textarea id="write-text" aria-label="What did you dream?" placeholder="Where were you, who was there, anything odd…"></textarea>
+  </main>
+
   <main id="read" class="screen reader hidden">
     <header class="read-top">
       <button class="text-btn" id="read-close">Close</button>
