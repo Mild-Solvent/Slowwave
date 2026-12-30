@@ -115,13 +115,14 @@ async function waitReady(p) {
   // full-screen writing above the keyboard: normal window, then edge to edge as on Android 15+
   adb('shell settings put secure show_ime_with_hard_keyboard 1');
   const essay = 'flying over the old school '.repeat(400);
+  let written = null; // the whole text as it stood before the app is killed (the tap puts 'zz' in the middle of the essay)
   for (const edge of [false, true]) {
     const how = edge ? 'edge to edge' : 'normal window';
     adb('shell am force-stop com.mildsolvent.slowwave'); await sleep(1500);
     adb(`shell am start -n com.mildsolvent.slowwave/.MainActivity --ez edge ${edge}`); await sleep(4000);
     p.close(); adb(`forward tcp:9222 localabstract:webview_devtools_remote_${adb('shell pidof com.mildsolvent.slowwave')}`);
     Object.assign(p, await cdpPage(9222)); await waitReady(p); await sleep(1000);
-    if (edge) check('essay from full screen kept after the app is killed', await p.evaluate(t => document.getElementById('morning-note').value.startsWith(t), essay));
+    if (edge) check('essay from full screen kept after the app is killed', await p.evaluate(t => document.getElementById('morning-note').value === t, written), `${written.length} characters`);
     await p.evaluate(() => document.getElementById('note-full').click()); await sleep(500);
     const h0 = await p.evaluate(() => innerHeight);
     await p.evaluate(t => { const e = document.getElementById('write-text'); e.value = t; e.dispatchEvent(new Event('input', { bubbles: true })); }, essay);
@@ -129,6 +130,7 @@ async function waitReady(p) {
     const kb = /mInputShown=true/.test(adb('shell dumpsys input_method'));
     adb('shell input text zz'); await sleep(1500);
     const r = await p.evaluate(() => ({ h: innerHeight, bottom: document.getElementById('write').getBoundingClientRect().bottom, typed: document.getElementById('write-text').value.includes('zz'), len: document.getElementById('morning-note').value.length }));
+    written = await p.evaluate(() => document.getElementById('write-text').value);
     shot(edge ? '03c-write-edge' : '03b-write');
     check(`keyboard opens in full screen (${how})`, kb && r.typed, JSON.stringify(r));
     check(`text area ends above the keyboard (${how})`, r.h < h0 - 100 && r.bottom <= r.h + 1, `${h0} -> ${r.h}, bottom ${r.bottom}`);
