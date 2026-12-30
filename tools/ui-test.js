@@ -276,7 +276,7 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
         updateDownload() { setTimeout(() => window.__swUpdate({ state: 'ready' }), 30); }, updateInstall() { window.__write('INSTALL', ''); }, updateReadyVersion: () => '', updateCanInstall: () => true,
         backupSave(t) { saved = Date.now(); window.__write('daily', t); setTimeout(() => window.__swBackup({ state: 'saved' }), 10); }, backupNow(t, n, tag) { window.__write(tag, t); return ''; },
         backupInfo: () => JSON.stringify({ available: true, where: 'Documents/Slowwave', savedAt: saved, error: '' }), backupPick() {}, backupTakePicked() { const t = picked; picked = ''; return t; },
-        insetTop: () => 30, insetBottom: () => 20,
+        reloadPage() { window.__write('RELOAD', ''); location.reload(); }, insetTop: () => 30, insetBottom: () => 20,
         backupRestoreLast(t) { localStorage.setItem('n.last', t); return true; } };
     }, start);
     await q.goto(`http://localhost:${srv.address().port}/`); await q.waitForTimeout(500);
@@ -305,6 +305,7 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   await q2.evaluate(t => { window.__vis = 'hidden'; window.__pick(t); }, phone.files['before-update']); await q2.waitForTimeout(400);
   check('restore waits while the app is covered', await q2.evaluate(() => !localStorage.getItem('sw.log') && !localStorage.getItem('n.last')));
   await q2.evaluate(() => { window.__vis = 'visible'; document.dispatchEvent(new Event('visibilitychange')); }).catch(() => {}); await q2.waitForTimeout(900);
+  check('restore reloads through the app', phone.order.indexOf('RELOAD') >= 0);
   check('restore brings back the unfinished morning card', await q2.isVisible('#morning') && (await q2.inputValue('#morning-note')) === 'half a dream, typed just before updating' && await q2.isEnabled('#morning-save'));
   const rs = await q2.evaluate(() => ({ log: JSON.parse(localStorage.getItem('sw.log')), cfg: JSON.parse(localStorage.getItem('sw.cfg')), w: JSON.parse(localStorage.getItem('sw.watch')) }));
   check('restore brings back journal, settings and stopwatch', rs.log.length === 1 && rs.log[0].note === "old dream" && rs.cfg.volume === 61 && rs.w.running && rs.w.firstStart === T);

@@ -126,6 +126,10 @@ final class Bridge {
     @JavascriptInterface
     public synchronized String backupTakePicked() { String t = picked; picked = ""; return t; }
 
+    /** Loads the page again from the app's side (a script's own reload can get stuck after the file picker). */
+    @JavascriptInterface
+    public void reloadPage() { act.runOnUiThread(() -> { if (act.web != null) act.web.reload(); }); }
+
     /** Puts a night from a backup back as "last night", so its morning card shows again. */
     @JavascriptInterface
     public boolean backupRestoreLast(String json) {
