@@ -913,7 +913,9 @@
     save('sw.restored', log.length);
     backupWrite();
     restoring = true;
-    location.reload(); setInterval(() => location.reload(), 3000); // asked again if the WebView dropped it
+    // the app reloads the page, not the script: after the file picker a WebView can ignore every script reload
+    const again = () => N.reloadPage ? N.reloadPage() : location.reload();
+    again(); setInterval(again, 3000);
   }
   // Only once the app is really on screen: a reload asked for while the file picker still covers it gets lost.
   function takePicked() {
