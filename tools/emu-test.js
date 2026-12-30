@@ -109,7 +109,7 @@ async function waitReady(p) {
   await p.evaluate(() => { __sw.showTab('settings'); const e = document.getElementById('napdelay'); e.value = 10; e.dispatchEvent(new Event('input', { bubbles: true })); });
   const slider = () => p.evaluate(() => { const e = document.getElementById('napdelay'), r = e.getBoundingClientRect(), k = devicePixelRatio; return { v: +e.value, bar: Math.round((r.left + r.width * .85) * k), dot: Math.round((r.left + 14 + (r.width - 28) * e.value / 45) * k), y: Math.round((r.top + r.height / 2) * k), scroll: scrollY, k }; });
   // where the page starts on the screen (below the status bar in a normal window)
-  const statusBar = await p.evaluate(() => Math.round(window.screenY * devicePixelRatio)) || +((adb('shell dumpsys window').match(/statusBars[^\n]*?\[0,0\]\[\d+,(\d+)\]/) || [])[1] || 0);
+  const statusBar = JSON.parse((await (await fetch('http://localhost:9222/json')).json()).find(t => t.type === 'page').description).screenY; // window.screenY is always 0 here
   const center = async () => { await p.evaluate(() => document.getElementById('napdelay').scrollIntoView({ block: 'center' })); await sleep(400); const s = await slider(); s.y += statusBar; return s; };
   let sl = await center(); adb(`shell input tap ${sl.bar} ${sl.y}`); await sleep(500);
   check('tapping the slider bar changes nothing', (await slider()).v === 10);
