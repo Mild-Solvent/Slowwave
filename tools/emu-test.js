@@ -123,7 +123,7 @@ async function waitReady(p) {
 
   // the copy outside the app
   await sleep(4000);
-  const files = adb('shell ls /sdcard/Documents/Slowwave').split(/\s+/).filter(f => /^slowwave-\d{4}-\d\d-\d\d.*\.json$/.test(f));
+  const files = adb('shell ls -1 /sdcard/Documents/Slowwave').split('\n').map(f => f.trim()).filter(f => /^slowwave-\d{4}-\d\d-\d\d.*\.json$/.test(f));
   let copy = null; for (const f of files) { try { const c = JSON.parse(adb(`shell "cat '/sdcard/Documents/Slowwave/${f}'"`)); if (!copy || c.savedAt > copy.savedAt) copy = c; } catch (e) {} }
   check('backup file on the phone has the night and the dream text', !!copy && !!copy.last && copy.data['sw.morningDraft'].note === 'flying over the old school', files.join(' '));
   check('backup reports no error', await p.evaluate(() => { const i = JSON.parse(SlowwaveNative.backupInfo()); return i.available && i.savedAt > 0 && !i.error; }), await p.evaluate(() => SlowwaveNative.backupInfo()));
