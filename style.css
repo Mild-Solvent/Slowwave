@@ -26,6 +26,10 @@
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bot: env(safe-area-inset-bottom, 0px);
 }
+/* Android edge to edge: older WebViews report no safe area, so the app passes the bar heights (app.js) */
+@supports (top: max(1px, 2px)) {
+  :root { --safe-top: max(env(safe-area-inset-top, 0px), var(--bar-top, 0px)); --safe-bot: max(env(safe-area-inset-bottom, 0px), var(--bar-bot, 0px)); }
+}
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--bg); color: var(--text); }
 body { font: 16px/1.4 var(--sans); min-height: 100vh; overscroll-behavior: none; -webkit-font-smoothing: antialiased; }
