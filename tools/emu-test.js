@@ -105,6 +105,22 @@ async function waitReady(p) {
   Object.assign(p, await cdpPage(9222)); await waitReady(p); await sleep(1000);
   check('dream text kept after the app is closed and reopened', await noteKept());
 
+  // sliders: only dragging the white dot moves them
+  await p.evaluate(() => { __sw.showTab('settings'); const e = document.getElementById('napdelay'); e.value = 10; e.dispatchEvent(new Event('input', { bubbles: true })); });
+  const slider = () => p.evaluate(() => { const e = document.getElementById('napdelay'), r = e.getBoundingClientRect(), k = devicePixelRatio; return { v: +e.value, bar: Math.round((r.left + r.width * .85) * k), dot: Math.round((r.left + 14 + (r.width - 28) * e.value / 45) * k), y: Math.round((r.top + r.height / 2) * k), scroll: scrollY, k }; });
+  // where the page starts on the screen (below the status bar in a normal window)
+  const statusBar = await p.evaluate(() => Math.round(window.screenY * devicePixelRatio)) || +((adb('shell dumpsys window').match(/statusBars[^\n]*?\[0,0\]\[\d+,(\d+)\]/) || [])[1] || 0);
+  const center = async () => { await p.evaluate(() => document.getElementById('napdelay').scrollIntoView({ block: 'center' })); await sleep(400); const s = await slider(); s.y += statusBar; return s; };
+  let sl = await center(); adb(`shell input tap ${sl.bar} ${sl.y}`); await sleep(500);
+  check('tapping the slider bar changes nothing', (await slider()).v === 10);
+  sl = await center(); adb(`shell input swipe ${sl.bar} ${sl.y} ${sl.bar} ${sl.y - 400} 300`); await sleep(800);
+  let s2 = await slider(); check('scrolling over a slider changes nothing', s2.v === 10 && s2.scroll !== sl.scroll, `${s2.v}, scroll ${sl.scroll} -> ${s2.scroll}`);
+  sl = await center(); adb(`shell input swipe ${sl.dot} ${sl.y} ${sl.dot} ${sl.y - 400} 300`); await sleep(800);
+  s2 = await slider(); check('a scroll that starts on the dot changes nothing', s2.v === 10 && s2.scroll !== sl.scroll, `${s2.v}, scroll ${sl.scroll} -> ${s2.scroll}`);
+  sl = await center(); adb(`shell input swipe ${sl.dot} ${sl.y} ${Math.round(sl.dot + 100 * sl.k)} ${sl.y} 600`); await sleep(800);
+  s2 = await slider(); check('dragging the dot moves it', s2.v >= 20 && s2.v <= 28, String(s2.v));
+  await p.evaluate(() => __sw.showTab('tonight'));
+
   // the copy outside the app
   await sleep(4000);
   const files = adb('shell ls /sdcard/Documents/Slowwave').split(/\s+/).filter(f => /^slowwave-\d{4}-\d\d-\d\d.*\.json$/.test(f));

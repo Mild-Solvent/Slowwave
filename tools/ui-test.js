@@ -317,6 +317,31 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   check('restoring an old copy keeps newer entries and shows no finished night again', await q2.evaluate(() => { const l = JSON.parse(localStorage.getItem('sw.log')); return l.length === 2 && l[0].note === 'the whole dream'; }) && !(await q2.isVisible('#morning')));
   await restore(q2, '{"hello":1}');
   check('a wrong file is refused', /isn't a Slowwave backup/.test(await q2.textContent('#toast')) && await q2.evaluate(() => JSON.parse(localStorage.getItem('sw.log')).length === 2));
+  // sliders: only a sideways drag of the white dot moves them (real touch gestures)
+  const tc = await b.newContext({ viewport: { width: 390, height: 600 }, hasTouch: true, isMobile: true }), tp = await tc.newPage();
+  tp.on('pageerror', e => errs.push(e.message));
+  await tp.goto(`http://localhost:${srv.address().port}/`); await tp.evaluate(() => __sw.showTab('settings'));
+  const cdp = await tc.newCDPSession(tp);
+  const touch = async (x0, y0, x1, y1) => {
+    const ev = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+    await ev('touchStart', x0, y0);
+    for (let i = 1; i <= 12; i++) { await ev('touchMove', x0 + (x1 - x0) * i / 12, y0 + (y1 - y0) * i / 12); await tp.waitForTimeout(16); }
+    await ev('touchEnd'); await tp.waitForTimeout(200);
+  };
+  const slider = () => tp.evaluate(() => { const e = document.getElementById('napdelay'), r = e.getBoundingClientRect(); return { v: +e.value, x: r.left, w: r.width, y: r.top + r.height / 2, dot: r.left + 14 + (r.width - 28) * e.value / 45, scroll: scrollY }; });
+  const fresh = async () => { await setSlider(tp, 'napdelay', 10); await tp.evaluate(() => document.getElementById('napdelay').scrollIntoView({ block: 'center' })); await tp.waitForTimeout(100); return slider(); };
+  let a = await fresh(), z; await tp.touchscreen.tap(a.x + a.w * .8, a.y); await tp.waitForTimeout(100);
+  check('tapping the slider bar changes nothing', (await slider()).v === 10);
+  a = await fresh(); await touch(a.x + a.w * .8, a.y, a.x + a.w * .8, a.y - 120); z = await slider();
+  check('scrolling over a slider scrolls and changes nothing', z.v === 10 && z.scroll > a.scroll + 60, `${z.v}, scrolled ${z.scroll - a.scroll}`);
+  a = await fresh(); await touch(a.dot + 10, a.y, a.dot + 30, a.y - 120); z = await slider();
+  check('a scroll that starts on the dot changes nothing', z.v === 10 && z.scroll > a.scroll + 60, `${z.v}, scrolled ${z.scroll - a.scroll}`);
+  a = await fresh(); await tp.touchscreen.tap(a.dot + 11, a.y); await tp.waitForTimeout(100);
+  check('tapping the dot changes nothing', (await slider()).v === 10);
+  a = await fresh(); await touch(a.dot, a.y, a.dot + 100, a.y); z = await slider();
+  check('dragging the dot moves it along with the finger', Math.abs(z.v - 24) <= 1 && await tp.evaluate(() => JSON.parse(localStorage.getItem('sw.cfg')).napDelayMin === +document.getElementById('napdelay').value), String(z.v));
+  a = await fresh(); await touch(a.dot, a.y, a.dot + 400, a.y); check('dragging past the end stops at the end', (await slider()).v === 45);
+  await tc.close();
   check('no JS errors with backup', errs.length === 0, errs.join(' | '));
   await b.close(); srv.close();
   console.log(fails ? `${fails} FAILED` : 'ALL PASS');
