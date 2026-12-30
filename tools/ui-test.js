@@ -256,7 +256,7 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   await p.evaluate(() => __sw.showTab('tonight'));
 
   check('no JS errors overall', errs.length === 0, errs.join(' | '));
-  check('no backup row on the web', !(await p.isVisible('#backup-group')));
+  check('no backup row on the web', !(await p.isVisible('#bak-restore')));
 
   // Android backup and restore, with a stand-in for the native bridge ("phone" = what survives an uninstall)
   const phone = { files: {} };
@@ -289,7 +289,7 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   check('typing is copied to the phone by itself', bk.data['sw.morningDraft'].note === 'half a dream' && bk.data['sw.log'].length === 1 && bk.last.start === T);
   await q1.evaluate(() => __sw.showTab('settings'));
   check('settings shows the backup', /Saved today at .* in Documents\/Slowwave/.test(await q1.textContent('#bak-sub')), await q1.textContent('#bak-sub'));
-  await q1.locator('#backup-group').scrollIntoViewIfNeeded(); await q1.screenshot({ path: out + '/backup.png' });
+  await q1.locator('#bak-restore').scrollIntoViewIfNeeded(); await q1.screenshot({ path: out + '/backup.png' });
   await q1.evaluate(() => __sw.showTab('tonight'));
   await q1.fill('#morning-note', 'half a dream, typed just before updating'); phone.order = [];
   await q1.click('#update-go'); await q1.waitForTimeout(300);
