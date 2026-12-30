@@ -3,6 +3,7 @@ package com.mildsolvent.slowwave;
 import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
@@ -16,6 +17,8 @@ import java.util.concurrent.Executors;
 final class Bridge {
     private final MainActivity act;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+
+    private final ExecutorService backupIo = Executors.newSingleThreadExecutor();
 
     Bridge(MainActivity act) {
         this.act = act;
@@ -69,6 +72,59 @@ final class Bridge {
 
     @JavascriptInterface
     public boolean updateCanInstall() { return Updater.canInstall(act); }
+
+    // ---- backup copies in Documents/Slowwave (see Backup) ----
+    private String picked = "";
+
+    /** Daily copy, written in the background. */
+    @JavascriptInterface
+    public void backupSave(String json, int entries) {
+        backupIo.execute(() -> { Backup.write(act, json, entries, ""); js("window.__swBackup && window.__swBackup({state:'saved'})"); });
+    }
+
+    /** Writes a separate copy right now and waits for it. Returns "" when it is safely on the phone. */
+    @JavascriptInterface
+    public String backupNow(String json, int entries, String tag) {
+        String error = Backup.write(act, json, entries, "before-restore".equals(tag) ? tag : "before-update");
+        return error == null ? "" : error;
+    }
+
+    @JavascriptInterface
+    public String backupInfo() {
+        try {
+            return new JSONObject().put("available", Backup.available()).put("where", Backup.DIR)
+                    .put("savedAt", Backup.meta(act).getLong("savedAt", 0)).put("error", Backup.meta(act).getString("error", "")).toString();
+        } catch (Exception e) { return "{}"; }
+    }
+
+    /** Opens the file picker; the file's text is then waiting in backupTakePicked(). */
+    @JavascriptInterface
+    public void backupPick() {
+        act.runOnUiThread(() -> {
+            try { act.startActivityForResult(Backup.pickIntent(), Backup.PICK_REQUEST); }
+            catch (Exception e) { js("window.__swBackup && window.__swBackup({state:'failed'})"); }
+        });
+    }
+
+    void backupPicked(Uri uri) {
+        backupIo.execute(() -> {
+            try {
+                String text = Backup.readText(act, uri);
+                synchronized (this) { picked = text; }
+                js("window.__swBackup && window.__swBackup({state:'picked'})");
+            } catch (Exception e) { js("window.__swBackup && window.__swBackup({state:'failed'})"); }
+        });
+    }
+
+    @JavascriptInterface
+    public synchronized String backupTakePicked() { String t = picked; picked = ""; return t; }
+
+    /** Puts a night from a backup back as "last night", so its morning card shows again. */
+    @JavascriptInterface
+    public boolean backupRestoreLast(String json) {
+        try { new JSONObject(json).getLong("start"); } catch (Exception e) { return false; }
+        return SleepService.prefs(act).edit().putString("last", json).commit();
+    }
 
     @JavascriptInterface
     public String start(String cfgJson) {

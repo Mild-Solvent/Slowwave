@@ -84,3 +84,11 @@ Tests: `node tools/ui-test.js [outdir]` (needs Playwright).
 A native iOS app would need a Mac with Xcode and an Apple developer account ($99/year, or a free
 account where sideloaded apps expire after 7 days). The web app is the low-friction route: see
 docs/IPAD.md.
+
+## Backup (0.4.4)
+
+The Android app copies the journal, the unfinished morning card, the stopwatch and the settings to
+`Documents/Slowwave/slowwave-YYYY-MM-DD.json` a moment after every change (last 14 days kept), plus a
+`-before-update` copy before each in-app update. Settings → Backup → Restore reads a picked file and
+merges it: entries are never deleted and the longer dream text wins. The files are plain JSON, not
+encrypted. The web app has no backup.

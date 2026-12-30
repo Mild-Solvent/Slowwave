@@ -47,7 +47,7 @@ async function waitReady(p) {
   const p = await cdpPage(9222);
   const errs = p.errs;
   check('native engine in APK', await p.evaluate(() => Engine.kind === 'android'));
-  check('version reported', await p.evaluate(() => Engine.version()) === '0.4.3');
+  check('version reported', await p.evaluate(() => Engine.version()) === '0.4.4');
   check('setup screen visible', await p.evaluate(() => !document.getElementById('setup').classList.contains('hidden')));
   check('keep-screen row hidden on Android', await p.evaluate(() => document.getElementById('screen-row').classList.contains('hidden')));
   const w = await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
@@ -104,6 +104,43 @@ async function waitReady(p) {
   p.close(); adb(`forward tcp:9222 localabstract:webview_devtools_remote_${adb('shell pidof com.mildsolvent.slowwave')}`);
   Object.assign(p, await cdpPage(9222)); await waitReady(p); await sleep(1000);
   check('dream text kept after the app is closed and reopened', await noteKept());
+
+  // the copy outside the app
+  await sleep(4000);
+  const files = adb('shell ls /sdcard/Documents/Slowwave').split(/\s+/).filter(f => /^slowwave-\d{4}-\d\d-\d\d.*\.json$/.test(f));
+  let copy = null; for (const f of files) { try { const c = JSON.parse(adb(`shell "cat '/sdcard/Documents/Slowwave/${f}'"`)); if (!copy || c.savedAt > copy.savedAt) copy = c; } catch (e) {} }
+  check('backup file on the phone has the night and the dream text', !!copy && !!copy.last && copy.data['sw.morningDraft'].note === 'flying over the old school', files.join(' '));
+  check('backup reports no error', await p.evaluate(() => { const i = JSON.parse(SlowwaveNative.backupInfo()); return i.available && i.savedAt > 0 && !i.error; }), await p.evaluate(() => SlowwaveNative.backupInfo()));
+
+  // full-screen writing above the keyboard: normal window, then edge to edge as on Android 15+
+  adb('shell settings put secure show_ime_with_hard_keyboard 1');
+  const essay = 'flying over the old school '.repeat(400);
+  for (const edge of [false, true]) {
+    const how = edge ? 'edge to edge' : 'normal window';
+    adb('shell am force-stop com.mildsolvent.slowwave'); await sleep(1500);
+    adb(`shell am start -n com.mildsolvent.slowwave/.MainActivity --ez edge ${edge}`); await sleep(4000);
+    p.close(); adb(`forward tcp:9222 localabstract:webview_devtools_remote_${adb('shell pidof com.mildsolvent.slowwave')}`);
+    Object.assign(p, await cdpPage(9222)); await waitReady(p); await sleep(1000);
+    if (edge) check('essay from full screen kept after the app is killed', await p.evaluate(t => document.getElementById('morning-note').value.startsWith(t), essay));
+    await p.evaluate(() => document.getElementById('note-full').click()); await sleep(500);
+    const h0 = await p.evaluate(() => innerHeight);
+    await p.evaluate(t => { const e = document.getElementById('write-text'); e.value = t; e.dispatchEvent(new Event('input', { bubbles: true })); }, essay);
+    adb('shell input tap 500 900'); await sleep(3000);
+    const kb = /mInputShown=true/.test(adb('shell dumpsys input_method'));
+    adb('shell input text zz'); await sleep(1500);
+    const r = await p.evaluate(() => ({ h: innerHeight, bottom: document.getElementById('write').getBoundingClientRect().bottom, typed: document.getElementById('write-text').value.includes('zz'), len: document.getElementById('morning-note').value.length }));
+    shot(edge ? '03c-write-edge' : '03b-write');
+    check(`keyboard opens in full screen (${how})`, kb && r.typed, JSON.stringify(r));
+    check(`text area ends above the keyboard (${how})`, r.h < h0 - 100 && r.bottom <= r.h + 1, `${h0} -> ${r.h}, bottom ${r.bottom}`);
+    adb('shell input keyevent 4'); await sleep(1500); // closes the keyboard
+    check(`page is full height again (${how})`, Math.abs(await p.evaluate(() => innerHeight) - h0) < 2);
+    adb('shell input keyevent 4'); await sleep(1000); // leaves full screen
+    check(`back returns to the morning card (${how})`, await p.evaluate(n => document.getElementById('write').classList.contains('hidden') && !document.getElementById('setup').classList.contains('hidden') && document.getElementById('morning-note').value.length === n, r.len));
+  }
+  adb('shell am force-stop com.mildsolvent.slowwave'); await sleep(1500);
+  adb('shell am start -n com.mildsolvent.slowwave/.MainActivity --ez edge false'); await sleep(4000);
+  p.close(); adb(`forward tcp:9222 localabstract:webview_devtools_remote_${adb('shell pidof com.mildsolvent.slowwave')}`);
+  Object.assign(p, await cdpPage(9222)); await waitReady(p);
 
   // stop mid-night via the hold button
   await p.evaluate(c => Engine.start(Object.assign({}, c, { delayMin: 30, windowMin: 180, lull: false })), cfg);

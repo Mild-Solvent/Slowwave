@@ -10,7 +10,11 @@
   const SIGN_IDEAS = ['Old school', 'Being late', 'Phone won\'t work', 'Flying', 'Teeth falling out', 'Can\'t read the text', 'Water', 'Someone from the past'];
 
   function load(k, d) { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v == null ? d : v; } catch (e) { return d; } }
-  function save(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  // every change is also copied to the phone's Documents folder a moment later (Android, see backup below)
+  let backupTimer = null;
+  const backupKey = k => /^sw\./.test(k) && ['sw.updChecked', 'sw.updateFeed', 'sw.restored'].indexOf(k) < 0;
+  function backupSoon() { if (!backupTimer && window.SlowwaveNative) backupTimer = setTimeout(() => backupWrite(), 2000); }
+  function save(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); if (backupKey(k)) backupSoon(); return true; } catch (e) { return false; } }
 
   const cfg = Object.assign({}, DEFAULTS, load('sw.cfg', {}));
   const isWeb = Engine.kind === 'web';
@@ -445,6 +449,7 @@
   // Android back button: close the top sheet, leave training, or go back to Tonight; true if handled.
   window.onBack = function () {
     if (closeSheets()) return true;
+    if (!$('write').classList.contains('hidden')) { closeWriting(); return true; }
     if (!$('read').classList.contains('hidden')) { closeReading(); return true; }
     if (!$('train').classList.contains('hidden')) { endTraining(); return true; }
     if (!$('setup').classList.contains('hidden') && tab !== 'tonight') { showTab('tonight'); return true; }
@@ -453,7 +458,7 @@
 
   /* ---------- screens ---------- */
   function show(id) {
-    ['setup', 'night', 'break', 'train', 'read'].forEach(s => $(s).classList.toggle('hidden', s !== id));
+    ['setup', 'night', 'break', 'train', 'read', 'write'].forEach(s => $(s).classList.toggle('hidden', s !== id));
     document.documentElement.style.background = id === 'setup' ? '' : '#000';
     if (Engine.dim) Engine.dim(id === 'break' || id === 'train' || (id === 'read' && !!rd && rd.red));
   }
@@ -695,7 +700,32 @@
     const last = peekLast(); if (!last) return;
     save('sw.morningDraft', { key: last.start, note: $('morning-note').value, rating, lucidAns, dreams, tags: tags.slice() });
   }
+  // full-screen writing: the same text as the card's box, saved on every keystroke
+  let writeFrom = 0;
+  function fitWriting() { // the space above the keyboard (iPad Safari doesn't resize the page for it)
+    const v = window.visualViewport, w = $('write');
+    if (!v || v.scale > 1.01 || w.classList.contains('hidden')) return;
+    w.style.height = v.height + 'px'; w.style.top = v.offsetTop + 'px';
+  }
+  function openWriting() {
+    const note = $('morning-note'), t = $('write-text');
+    writeFrom = window.scrollY;
+    t.value = note.value;
+    show('write'); fitWriting();
+    t.focus(); t.setSelectionRange(t.value.length, t.value.length); t.scrollTop = t.scrollHeight;
+  }
+  function closeWriting() {
+    $('write-text').blur();
+    show('setup'); window.scrollTo(0, writeFrom);
+  }
+  function bindWriting() {
+    $('note-full').addEventListener('click', openWriting);
+    $('write-done').addEventListener('click', closeWriting);
+    $('write-text').addEventListener('input', () => { $('morning-note').value = $('write-text').value; saveDraft(); });
+    if (window.visualViewport) ['resize', 'scroll'].forEach(e => window.visualViewport.addEventListener(e, fitWriting));
+  }
   function bindMorning() {
+    bindWriting();
     const pick = (id, set) => $(id).addEventListener('click', e => {
       const b = e.target.closest('button'); if (!b) return;
       set(b);
@@ -713,7 +743,7 @@
       saveDraft();
     });
     const finish = rated => {
-      const last = takeLast(); if (!last) return;
+      const last = peekLast(); if (!last) return;
       const chain = load('sw.chain', null);
       const first = last.cfg.session === 'cue' && chain && chain.last ? chain.last : null;
       const lucid = isLucidChain(last);
@@ -724,7 +754,8 @@
         blocks: (first ? first.blocks : last.blocks) || 0, volume: last.cfg.volume, pattern: last.cfg.pattern, paused: last.audioPaused || null, nap: isNap(last.cfg),
         lucidPractice: lucid, lucid: rated ? lucidAns : null, dreams: rated ? dreams : null, tags: rated ? tags.slice() : [],
         sign: lucid ? ((first || last).cfg.sign || '') : '', breakAt: first ? chain.breakAt : null, cues: last.cues || 0, wokeMe: last.wokeMe || 0, moves: last.moves || 0 });
-      save('sw.log', log.slice(0, 400));
+      if (!save('sw.log', log.slice(0, 400))) { toast('Not saved: the journal storage is full. Your text is still here.', 5000); return; }
+      takeLast();
       save('sw.chain', null); save('sw.morningDraft', null);
       $('morning').classList.add('hidden');
       if (!lucid && last.cfg.blind) toast(last.sham ? 'Reveal: last night was the silent (fake) one.' : 'Reveal: last night had real bursts.', 4500);
@@ -800,6 +831,69 @@
     $('st-sleep').textContent = sleepSummary(log);
   }
 
+  /* ---------- backup (Android: copies in Documents/Slowwave, see Backup.java) ---------- */
+  const canBackup = !!(window.SlowwaveNative && window.SlowwaveNative.backupSave);
+  // everything the app remembers: journal, half-written morning card, stopwatch, settings, last night
+  function backupData() {
+    const data = {};
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (backupKey(k)) data[k] = load(k, null); }
+    return { app: 'slowwave', format: 1, version: Engine.version ? Engine.version() : '', savedAt: Date.now(), last: Engine.peekLastSession(), data };
+  }
+  const worthSaving = b => getLog().length || b.last || b.data['sw.morningDraft'] || b.data['sw.watch'] || b.data['sw.cfg'];
+  function backupWrite() {
+    clearTimeout(backupTimer); backupTimer = null;
+    if (!canBackup) return;
+    const b = backupData(); if (worthSaving(b)) N.backupSave(JSON.stringify(b), getLog().length);
+  }
+  function backupFirst(tag) { // a separate copy before something risky; true when it is on the phone
+    if (!canBackup) return true;
+    const b = backupData(); return !worthSaving(b) || N.backupNow(JSON.stringify(b), getLog().length, tag) === '';
+  }
+  function renderBackup() {
+    $('backup-group').classList.toggle('hidden', !canBackup); if (!canBackup) return;
+    let i = {}; try { i = JSON.parse(N.backupInfo()); } catch (e) {}
+    const when = t => (new Date(t).toDateString() === new Date().toDateString() ? 'today' : new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short' })) + ' at ' + fmtClock(t);
+    $('bak-sub').textContent = !i.available ? 'Needs Android 10 or newer.' : i.error ? `Last backup failed: ${i.error}`
+      : i.savedAt ? `Saved ${when(i.savedAt)} in ${i.where}.` : `Saved by itself in ${i.where}.`;
+  }
+  // Puts a backup back. Never deletes: journal entries are merged, and the longer dream text wins.
+  function restoreBackup(text) {
+    let b = null; try { b = JSON.parse(text); } catch (e) {}
+    if (!b || b.app !== 'slowwave' || !b.data || typeof b.data !== 'object') { toast("That file isn't a Slowwave backup.", 4000); return; }
+    if (!backupFirst('before-restore')) { toast("Not restored: couldn't save a copy of what you have now first.", 5000); return; }
+    const d = b.data, by = {}, longer = (x, y) => !x ? y : y && (y.note || '').length > (x.note || '').length ? y : x;
+    getLog().concat(Array.isArray(d['sw.log']) ? d['sw.log'] : []).forEach(n => { if (n && n.start) by[n.start] = longer(by[n.start], n); });
+    const log = Object.keys(by).map(k => by[k]).sort((x, y) => y.start - x.start).slice(0, 400);
+    if (!save('sw.log', log)) { toast('Not restored: the journal storage is full.', 5000); return; }
+    if (d['sw.cfg']) save('sw.cfg', d['sw.cfg']);
+    if (!watch.firstStart && d['sw.watch']) save('sw.watch', d['sw.watch']);
+    // the night whose morning card wasn't saved yet
+    if (!peekLast()) {
+      const inLog = s => !s || log.some(n => n.end === s.end);
+      if (!inLog(b.last)) N.backupRestoreLast(JSON.stringify(b.last));
+      else if (!inLog(d['sw.pending'])) save('sw.pending', d['sw.pending']);
+      if (peekLast() && d['sw.chain']) save('sw.chain', d['sw.chain']);
+    }
+    const last = peekLast(), was = d['sw.morningDraft'], now = load('sw.morningDraft', null);
+    if (last && was && was.key === last.start) save('sw.morningDraft', longer(now && now.key === last.start ? now : null, was));
+    save('sw.restored', log.length);
+    backupWrite(); location.reload();
+  }
+  window.__swBackup = e => {
+    if (e.state === 'picked') { const t = N.backupTakePicked(); if (t) restoreBackup(t); }
+    else if (e.state === 'failed') toast("Couldn't open that file.", 4000);
+    renderBackup();
+  };
+  function bindBackup() {
+    renderBackup(); if (!canBackup) return;
+    $('bak-restore').addEventListener('click', () => N.backupPick());
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && backupTimer) backupWrite(); });
+    const n = load('sw.restored', null);
+    if (n != null) { save('sw.restored', null); toast(`Restored. ${n} journal ${n === 1 ? 'entry' : 'entries'}.`, 4000); }
+    const t = N.backupTakePicked(); if (t) restoreBackup(t); // picked while Android had closed the app
+    else backupSoon();
+  }
+
   /* ---------- in-app update (Android: from the devbox app store; the web app reloads itself) ---------- */
   const N = window.SlowwaveNative;
   const canUpdate = !!(N && N.updateCheck);
@@ -815,6 +909,10 @@
     save('sw.updChecked', Date.now());
     $('upd-sub').textContent = 'Checking the app store…';
     N.updateCheck(load('sw.updateFeed', '') || '');
+  }
+  function installUpdate() {
+    if (!backupFirst('before-update')) toast("Couldn't write a backup first. The update keeps your data anyway.", 4000);
+    N.updateInstall();
   }
   function renderUpdate() {
     const i = upd.info, ready = canUpdate && N.updateReadyVersion && N.updateReadyVersion();
@@ -841,7 +939,8 @@
     } else if (e.state === 'downloading') {
       upd.state = 'downloading'; $('update-fill').style.width = (e.total > 0 ? e.done / e.total * 100 : 50) + '%';
     } else if (e.state === 'ready') {
-      upd.state = 'installing'; N.updateInstall();
+      if (pollTimer) upd.state = 'idle'; // a night has started meanwhile: Install waits on Tonight
+      else { upd.state = 'installing'; installUpdate(); }
     } else if (e.state === 'failed') {
       upd.state = 'failed'; upd.error = e.message; toast(`Update failed: ${e.message || 'unknown error'}`, 4500);
     } else upd.state = e.state; // needs-permission, installing, confirming, cancelled, installed
@@ -850,7 +949,7 @@
   function bindUpdate() {
     $('upd-check').addEventListener('click', () => checkUpdate(true));
     $('update-go').addEventListener('click', () => {
-      if (N.updateReadyVersion && N.updateReadyVersion()) { upd.state = 'installing'; N.updateInstall(); renderUpdate(); return; }
+      if (N.updateReadyVersion && N.updateReadyVersion()) { upd.state = 'installing'; installUpdate(); renderUpdate(); return; }
       const i = upd.info; if (!i || !i.url) { checkUpdate(true); return; }
       upd.state = 'downloading'; $('update-fill').style.width = '0%'; renderUpdate();
       N.updateDownload(i.url, i.sha256 || '');
@@ -868,17 +967,17 @@
     if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   }
   $('version').textContent = 'Slowwave ' + (Engine.version ? Engine.version() : 'web');
-  bindSetup(); bindSigns(); bindHold(); bindBreak(); bindTraining(); bindMorning(); bindWatch(); bindLucid(); bindUpdate();
+  bindSetup(); bindSigns(); bindHold(); bindBreak(); bindTraining(); bindMorning(); bindWatch(); bindLucid(); bindBackup(); bindUpdate();
   const s0 = Engine.status();
   const live = s => s && s.state && s.state !== 'idle';
   if (live(s0)) showNight();
   else { showSetup(); if (s0 && s0.interrupted) toast('Last night was interrupted (the app was closed).', 4000); }
   function refresh() {
     if (pollTimer) { tick(); return; }
-    if (['break', 'train', 'read'].some(id => !$(id).classList.contains('hidden'))) return;
+    if (['break', 'train', 'read', 'write'].some(id => !$(id).classList.contains('hidden'))) return;
     const s = Engine.status();
     renderWatch();
-    if (canUpdate && upd.state === 'needs-permission' && N.updateCanInstall()) { upd.state = 'installing'; renderUpdate(); N.updateInstall(); }
+    if (canUpdate && upd.state === 'needs-permission' && N.updateCanInstall()) { upd.state = 'installing'; renderUpdate(); installUpdate(); }
     else if (canUpdate && Date.now() - load('sw.updChecked', 0) >= UPD_EVERY) checkUpdate(false);
     else renderUpdate();
     if (live(s)) showNight(); else if (!enterBreakIfDue()) renderMorning();

@@ -99,10 +99,32 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   check('morning card keeps the dream text when the screen comes back on', await draftKept(), await p.inputValue('#morning-note'));
   await p.reload(); await p.waitForTimeout(500);
   check('morning card keeps the dream text after reopening the app', await p.isVisible('#morning') && await draftKept(), await p.inputValue('#morning-note'));
+  // full-screen writing, no length cap
+  const essay = ('I was flying over the old school. '.repeat(40) + '\n\n').repeat(40);
+  check('dream text has no cap', await p.evaluate(() => document.getElementById('morning-note').maxLength === -1 && document.getElementById('write-text').maxLength === -1));
+  await p.click('#note-full'); await p.waitForTimeout(150);
+  check('full screen opens with the text and the cursor in it', await p.isVisible('#write') && !(await p.isVisible('#setup')) && (await p.inputValue('#write-text')) === 'test night' && await p.evaluate(() => document.activeElement.id === 'write-text'));
+  const wb = await p.locator('#write').boundingBox();
+  check('writing fills the screen', wb.x === 0 && wb.y === 0 && wb.width === 390 && wb.height === 844, JSON.stringify(wb));
+  await p.fill('#write-text', essay); await p.screenshot({ path: out + '/write.png' });
+  await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await p.waitForTimeout(150);
+  check('screen off and on keeps you in full screen', await p.isVisible('#write') && (await p.inputValue('#write-text')) === essay);
+  await p.reload(); await p.waitForTimeout(500);
+  check('essay typed in full screen survives closing the app', (await p.inputValue('#morning-note')) === essay, essay.length + ' characters');
+  await p.click('#note-full'); await p.keyboard.type('The end.');
+  check('back button leaves full screen', await p.evaluate(() => window.onBack()) && await p.isVisible('#morning') && !(await p.isVisible('#write')));
+  await p.click('#note-full'); await p.click('#write-done');
+  check('Done goes back to the card with the text', await p.isVisible('#morning') && (await p.inputValue('#morning-note')) === essay + 'The end.');
+  await p.screenshot({ path: out + '/morning-essay.png' });
+  // storage full: nothing is lost
+  await p.evaluate(() => { const o = Storage.prototype.setItem; window.__o = o; Storage.prototype.setItem = function (k, v) { if (k === 'sw.log') throw new Error('full'); return o.call(this, k, v); }; });
+  await p.click('#morning-save');
+  check('a failed save keeps the card and the text', await p.isVisible('#morning') && (await p.inputValue('#morning-note')).length > 1000);
+  await p.evaluate(() => { Storage.prototype.setItem = window.__o; });
   await p.click('#morning-save');
   check('saving clears the draft', await p.evaluate(() => localStorage.getItem('sw.morningDraft') === null));
   const log = await p.evaluate(() => JSON.parse(localStorage.getItem('sw.log')));
-  check('rating saved to log', log.length === 1 && log[0].rating === 4 && log[0].note === 'test night' && log[0].dreams === 2);
+  check('rating saved to log', log.length === 1 && log[0].rating === 4 && log[0].note === (essay + 'The end.').trim() && log[0].dreams === 2);
   check('journal entry has the sleep time from the stopwatch', log[0].slept > 0 && log[0].slept < 60000 && log[0].wokeAt >= log[0].start, JSON.stringify({ slept: log[0].slept }));
   check('morning card hidden after save', !(await p.isVisible('#morning')));
 
@@ -234,6 +256,60 @@ const check = (name, ok, extra) => { console.log((ok ? 'PASS ' : 'FAIL ') + name
   await p.evaluate(() => __sw.showTab('tonight'));
 
   check('no JS errors overall', errs.length === 0, errs.join(' | '));
+  check('no backup row on the web', !(await p.isVisible('#backup-group')));
+
+  // Android backup and restore, with a stand-in for the native bridge ("phone" = what survives an uninstall)
+  const phone = { files: {} };
+  const android = async (start) => {
+    const c = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 }), q = await c.newPage();
+    q.on('pageerror', e => errs.push(e.message));
+    await q.exposeFunction('__write', (name, text) => { phone.files[name] = text; phone.order = (phone.order || []).concat(name); });
+    await q.addInitScript(start => {
+      if (!localStorage.getItem('n.init')) { localStorage.setItem('n.init', '1'); Object.keys(start).forEach(k => localStorage.setItem(k, start[k])); }
+      let picked = '', saved = 0;
+      const ok = () => '{"ok":true}';
+      window.__pick = t => { picked = t; window.__swBackup({ state: 'picked' }); };
+      window.SlowwaveNative = { start: ok, stop() {}, status: () => '{"state":"idle"}', test: ok, version: () => '0.4.4', keepScreenOn() {}, dim() {}, playCue() {}, cueWokeMe() {}, endLucidBreak() {},
+        peekLastSession: () => localStorage.getItem('n.last') || '', takeLastSession: () => { const s = localStorage.getItem('n.last') || ''; localStorage.removeItem('n.last'); return s; },
+        updateCheck() { setTimeout(() => window.__swUpdate({ state: 'checked', ok: true, available: true, version: '9.9.9', url: 'http://x/a.apk', sha256: 'ab' }), 30); },
+        updateDownload() { setTimeout(() => window.__swUpdate({ state: 'ready' }), 30); }, updateInstall() { window.__write('INSTALL', ''); }, updateReadyVersion: () => '', updateCanInstall: () => true,
+        backupSave(t) { saved = Date.now(); window.__write('daily', t); setTimeout(() => window.__swBackup({ state: 'saved' }), 10); }, backupNow(t, n, tag) { window.__write(tag, t); return ''; },
+        backupInfo: () => JSON.stringify({ available: true, where: 'Documents/Slowwave', savedAt: saved, error: '' }), backupPick() {}, backupTakePicked() { const t = picked; picked = ''; return t; },
+        backupRestoreLast(t) { localStorage.setItem('n.last', t); return true; } };
+    }, start);
+    await q.goto(`http://localhost:${srv.address().port}/`); await q.waitForTimeout(500);
+    return q;
+  };
+  const T = Date.now() - 9 * 3600e3, night = { start: T, end: T + 12600e3, endedBy: 'done', blocks: 5, cfg: { session: 'night', volume: 35, pattern: 'rhythm' }, plan: {} };
+  const old = [{ start: T - 864e5, end: T - 5e7, endedBy: 'stopped', rating: 4, note: 'old dream', blocks: 3, volume: 35, pattern: 'rhythm' }];
+  const q1 = await android({ 'n.last': JSON.stringify(night), 'sw.log': JSON.stringify(old), 'sw.cfg': JSON.stringify({ volume: 61 }),
+    'sw.watch': JSON.stringify({ firstStart: T, startedAt: T, elapsed: 0, running: true, session: 'night', wokeAt: null }) });
+  await q1.fill('#morning-note', 'half a dream'); await q1.click('#rate button[data-r="5"]'); await q1.waitForTimeout(2300);
+  let bk = JSON.parse(phone.files.daily);
+  check('typing is copied to the phone by itself', bk.data['sw.morningDraft'].note === 'half a dream' && bk.data['sw.log'].length === 1 && bk.last.start === T);
+  await q1.evaluate(() => __sw.showTab('settings'));
+  check('settings shows the backup', /Saved today at .* in Documents\/Slowwave/.test(await q1.textContent('#bak-sub')), await q1.textContent('#bak-sub'));
+  await q1.locator('#backup-group').scrollIntoViewIfNeeded(); await q1.screenshot({ path: out + '/backup.png' });
+  await q1.evaluate(() => __sw.showTab('tonight'));
+  await q1.fill('#morning-note', 'half a dream, typed just before updating'); phone.order = [];
+  await q1.click('#update-go'); await q1.waitForTimeout(300);
+  check('a copy is written before the update installs', phone.order.indexOf('before-update') >= 0 && phone.order.indexOf('before-update') < phone.order.indexOf('INSTALL') && /typed just before updating/.test(phone.files['before-update']), phone.order.join(','));
+  await q1.close();
+  // reinstalled from nothing, then the file is picked
+  const restore = async (q, t) => { await q.evaluate(t => { window.__pick(t); }, t).catch(() => {}); await q.waitForTimeout(900); };
+  const q2 = await android({});
+  check('fresh install has no morning card', !(await q2.isVisible('#morning')));
+  await restore(q2, phone.files['before-update']);
+  check('restore brings back the unfinished morning card', await q2.isVisible('#morning') && (await q2.inputValue('#morning-note')) === 'half a dream, typed just before updating' && await q2.isEnabled('#morning-save'));
+  const rs = await q2.evaluate(() => ({ log: JSON.parse(localStorage.getItem('sw.log')), cfg: JSON.parse(localStorage.getItem('sw.cfg')), w: JSON.parse(localStorage.getItem('sw.watch')) }));
+  check('restore brings back journal, settings and stopwatch', rs.log.length === 1 && rs.log[0].note === "old dream" && rs.cfg.volume === 61 && rs.w.running && rs.w.firstStart === T);
+  await q2.fill('#morning-note', 'the whole dream'); await q2.click('#morning-save');
+  check('the same night can be finished after a restore', await q2.evaluate(T => { const l = JSON.parse(localStorage.getItem('sw.log')); return l.length === 2 && l[0].start === T && l[0].note === 'the whole dream' && l[0].slept > 8 * 3600e3; }, T));
+  await restore(q2, phone.files['before-update']);
+  check('restoring an old copy keeps newer entries and shows no finished night again', await q2.evaluate(() => { const l = JSON.parse(localStorage.getItem('sw.log')); return l.length === 2 && l[0].note === 'the whole dream'; }) && !(await q2.isVisible('#morning')));
+  await restore(q2, '{"hello":1}');
+  check('a wrong file is refused', /isn't a Slowwave backup/.test(await q2.textContent('#toast')) && await q2.evaluate(() => JSON.parse(localStorage.getItem('sw.log')).length === 2));
+  check('no JS errors with backup', errs.length === 0, errs.join(' | '));
   await b.close(); srv.close();
   console.log(fails ? `${fails} FAILED` : 'ALL PASS');
   process.exit(fails ? 1 : 0);

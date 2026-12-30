@@ -4,15 +4,19 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Build;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.os.Bundle;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.widget.FrameLayout;
 
 public class MainActivity extends Activity {
     WebView web;
+    private Bridge bridge;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
@@ -29,11 +33,31 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setTextZoom(100);
         web.setWebChromeClient(new WebChromeClient());
-        web.addJavascriptInterface(new Bridge(this), "SlowwaveNative");
-        setContentView(web);
+        bridge = new Bridge(this);
+        web.addJavascriptInterface(bridge, "SlowwaveNative");
+        FrameLayout root = new FrameLayout(this);
+        root.addView(web);
+        setContentView(root);
+        keepAboveKeyboard(root);
         web.loadUrl("file:///android_asset/www/index.html");
         Updater.cleanupStale(this);                       // the update file goes once the new version runs
         try { getSystemService(android.app.NotificationManager.class).cancel(UpdatedReceiver.NOTIFY_ID); } catch (Exception ignored) { }
+    }
+
+    /**
+     * Android 15+ draws the app edge to edge and no longer shrinks it for the keyboard (adjustResize), so pad
+     * the page up by the keyboard height. Where the system still resizes, the keyboard inset is already used up.
+     */
+    private void keepAboveKeyboard(FrameLayout root) {
+        if (Build.VERSION.SDK_INT < 30) return;
+        if (BuildConfig.DEBUG && getIntent().getBooleanExtra("edge", false)) getWindow().setDecorFitsSystemWindows(false); // for emu-test
+        root.setOnApplyWindowInsetsListener((v, in) -> {
+            int ime = in.getInsets(WindowInsets.Type.ime()).bottom;
+            v.setPadding(0, 0, 0, ime);
+            if (ime == 0) return in;
+            return new WindowInsets.Builder(in).setInsets(WindowInsets.Type.ime(), Insets.NONE)
+                .setInsets(WindowInsets.Type.navigationBars(), Insets.NONE).build();
+        });
     }
 
     /** While the alarm rings, show over the lock screen and turn the screen on (full-screen alarm notification). */
@@ -58,6 +82,13 @@ public class MainActivity extends Activity {
         super.onResume();
         applyAlarmFlags();
         if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('sw-resume'))", null);
+    }
+
+    /** A backup file was picked to restore. */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == Backup.PICK_REQUEST && resultCode == RESULT_OK && data != null && data.getData() != null) bridge.backupPicked(data.getData());
     }
 
     @SuppressWarnings("deprecation")
