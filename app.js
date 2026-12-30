@@ -309,6 +309,35 @@
     }
   }
 
+  // Sliders move only by dragging the white dot (style.css lets nothing else be touched), and by as much as
+  // the finger moves: a tap on the dot, or a scroll that happens to start on it, leaves the value alone.
+  function bindSliders() {
+    const SLOP = 6, DOT = 28;
+    let g = null;
+    const put = v => { if (+g.el.value === v) return; g.el.value = v; g.v = +g.el.value; g.el.dispatchEvent(new Event('input', { bubbles: true })); };
+    document.addEventListener('pointerdown', e => {
+      if (e.target.type !== 'range' || !e.isPrimary) return;
+      g = { el: e.target, id: e.pointerId, x: e.clientX, v0: +e.target.value, v: +e.target.value, on: false };
+    }, true);
+    document.addEventListener('pointermove', e => {
+      if (!g || e.pointerId !== g.id) return;
+      const dx = e.clientX - g.x;
+      if (!g.on && Math.abs(dx) < SLOP) return;
+      if (!g.on) { g.on = true; g.x = e.clientX; return; }
+      const el = g.el, min = +el.min, max = +el.max, step = +el.step || 1, w = el.getBoundingClientRect().width - DOT;
+      put(Math.min(max, Math.max(min, min + Math.round((g.v0 + dx / w * (max - min) - min) / step) * step)));
+    }, true);
+    // the browser's own idea of the value (it jumps to the finger) is undone before anyone hears of it
+    document.addEventListener('input', e => { if (g && e.isTrusted && e.target === g.el) { g.el.value = g.v; e.stopImmediatePropagation(); } }, true);
+    const end = back => e => {
+      if (!g || e.pointerId !== g.id) return;
+      if (back) put(g.v0);
+      const was = g; setTimeout(() => { if (g === was) g = null; }, 60); // the browser may still send a last value
+      g.id = null;
+    };
+    document.addEventListener('pointerup', end(false), true);
+    document.addEventListener('pointercancel', end(true), true); // the page took over to scroll
+  }
   function bindSetup() {
     $('vol').addEventListener('input', e => { cfg.volume = +e.target.value; persist(); });
     $('lullvol').addEventListener('input', e => { cfg.lullVol = +e.target.value; persist(); });
@@ -981,7 +1010,7 @@
     if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   }
   $('version').textContent = 'Slowwave ' + (Engine.version ? Engine.version() : 'web');
-  bindSetup(); bindSigns(); bindHold(); bindBreak(); bindTraining(); bindMorning(); bindWatch(); bindLucid(); bindBackup(); bindUpdate();
+  bindSliders(); bindSetup(); bindSigns(); bindHold(); bindBreak(); bindTraining(); bindMorning(); bindWatch(); bindLucid(); bindBackup(); bindUpdate();
   const s0 = Engine.status();
   const live = s => s && s.state && s.state !== 'idle';
   if (live(s0)) showNight();
