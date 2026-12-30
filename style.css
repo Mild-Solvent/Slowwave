@@ -42,6 +42,7 @@ h1, h2, h3 { margin: 0; }
 .screen { padding: calc(10px + var(--safe-top)) 16px calc(100px + var(--safe-bot)); }
 .tab { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; position: relative; }
 .tab > * { min-width: 0; position: relative; }
+#backup-group { display: contents; }
 
 /* top bar + large title */
 .topbar { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
